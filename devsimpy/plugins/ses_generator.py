@@ -8,20 +8,25 @@
 #                    L. CAPOCCHI (capocchi@univ-corse.fr)
 #                SPE Lab - SISU Group - University of Corsica
 #                     --------------------------------
-# Version 1.1                                      last modified:  11/18/26
+# Version 1.4                                      last modified:  11/26/26
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
 #
 # GENERAL NOTES AND REMARKS:
 # The plug-in adds one entry ("Generate SES / AI model...") to the contextual
 # menu of a coupled model block, to the contextual menu of the diagram of that
 # block and to the contextual menu of a model diagram. The dialog asks for a
-# natural-language request and, optionally, an ontology, generates a System
-# Entity Structure (SES) that follows the SES toolbox of the CEA (Wismar
-# University of Applied Sciences), then asks the AI to prune that SES into a
-# coupled DEVS model. The SES tree uses the toolbox elements: entity nodes,
-# aspect nodes (Dec), multiple-aspect nodes (MultiAspect) and specialization
-# nodes (Spec), and enforces the SES axioms (alternating mode, strict
-# hierarchy, uniformity, valid siblings, assigned variables).
+# natural-language request and, optionally, an ontology and/or attached files
+# (PDF, text, images), generates a System Entity Structure (SES) that follows
+# the SES toolbox of the CEA (Wismar University of Applied Sciences), then
+# asks the AI to prune that SES into a coupled DEVS model. The SES tree uses
+# the toolbox elements: entity nodes, aspect nodes (Dec), multiple-aspect
+# nodes (MultiAspect) and specialization nodes (Spec), and enforces the SES
+# axioms (alternating mode, strict hierarchy, uniformity, valid siblings,
+# assigned variables).
+# The Experimental Frame of the system under study (Generator, Acceptor,
+# Transducer) is integrated into the SES on demand, from a check box: the
+# structure of the frame is deterministic and only its descriptions come from
+# the AI.
 # The result either fills the block the menu was opened on, or creates a new
 # coupled model block in the diagram (its ports, submodels, couplings and
 # archive are generated).
@@ -33,6 +38,20 @@
 # coupled-model AI assistant) and the steps of its generation are logged in a
 # dedicated tab. The folder where the archive and the atomic models are
 # written can be chosen in the assistant.
+#
+# The plug-in has its own settings, edited from the assistant ("Settings...")
+# and stored in "ses_generator.cfg" next to this module: the ontology and the
+# attached files can be disabled (their rows are hidden and their content is
+# not sent to the AI) and the default output folder can be changed. The file
+# is plain text and can also be edited by hand; SES_GENERATOR_CONFIG points to
+# another file when the plug-in directory is read only.
+#
+# The performance of the AI (model, token rate, estimated token counts,
+# context size, elapsed time) is measured on every request and shown while it
+# runs, together with the trace of the streamed text (reasoning included when
+# the provider exposes it). The adapters do not report their token usage, so
+# the counts are estimated from the text and the measurement degrades to a
+# plain duration when nothing is streamed.
 # The plug-in only uses the public helpers of the DEVSimPy modules; no other
 # project file is modified (except the plug-in registry that lists this
 # module).
@@ -48,11 +67,13 @@
 import builtins
 import gettext
 import html
+import inspect
 import json
 import os
 import re
 import sys
 import threading
+import time
 import zipfile
 from datetime import datetime
 from xml.etree import ElementTree
@@ -108,7 +129,7 @@ NEW_BLOCK_Y = 80
 ### Version of the payload stored in SES_ENTRY
 ### 2: adds the PES and the answers of the interactive pruning
 ### 3: adds the output folder of the generated coupled model
-SES_PAYLOAD_VERSION = 3
+SES_PAYLOAD_VERSION = 5
 
 ### State of a step of the generation log
 STEP_PENDING = "pending"
@@ -200,6 +221,81 @@ MAX_PES_SUBMODELS = 200
 
 ### Number of ontology characters sent to the AI
 MAX_ONTOLOGY_CHARS = 20000
+
+### Number of characters sent to the AI for one attached file
+MAX_ATTACHMENT_CHARS = 12000
+
+### Total number of attachment characters sent to the AI
+MAX_ATTACHMENTS_CHARS = 24000
+
+### Number of attached file names shown in the label (the others are in the tooltip)
+ATTACHMENT_LABEL_NAMES = 3
+
+### Attachments are optional extra context: PDF files are read with pypdf,
+### images are recognized with pytesseract, and every other file is read as
+### text (see extract_attachment_text).
+PDF_ATTACHMENT_EXTENSIONS = (".pdf",)
+IMAGE_ATTACHMENT_EXTENSIONS = (
+	".png",
+	".jpg",
+	".jpeg",
+	".jpe",
+	".bmp",
+	".gif",
+	".tif",
+	".tiff",
+	".webp",
+)
+
+### Approximate number of characters of one token. The providers do not all
+### report their own token usage, so the performance metrics estimate it from
+### the text that is sent and streamed back.
+TOKEN_CHARACTERS = 4
+
+### Number of characters of the trace kept in memory and displayed
+MAX_TRACE_CHARS = 60000
+
+### Minimum delay (in seconds) between two live updates of the metrics: the
+### tokens arrive much faster than the GUI needs to refresh
+METRICS_REFRESH_SECONDS = 0.25
+
+### Shortest measurement window (in seconds) used to compute a token rate. A
+### provider that streams its first chunk right after the request would divide
+### by an almost zero duration and report an absurd rate (thousands of tok/s):
+### the window is widened to this value, which only slows the early figure.
+MIN_RATE_SECONDS = 0.25
+
+### Experimental Frame (EF) of the system under study (SUS).
+### The EF is optional: when the user asks for it, the SES is wrapped in a root
+### that decomposes it into the SUS and the EF, and the EF is decomposed into
+### its three components. The names are bare entity names: the viewer adds the
+### SES toolbox suffixes to the descriptive nodes only.
+EXPERIMENTAL_FRAME_ENTITY = "ExperimentalFrame"
+EXPERIMENTAL_FRAME_ASPECT = "efComponents"
+SYSTEM_UNDER_STUDY_ENTITY = "SystemUnderStudy"
+SES_STRUCTURE_ASPECT = "systemStructure"
+
+### The three components of an Experimental Frame: (name, role description)
+EF_COMPONENTS = (
+	(
+		"Generator",
+		"Produces the events and the stimuli that are applied to the system under study.",
+	),
+	(
+		"Acceptor",
+		"Receives and collects the outputs that the system under study produces.",
+	),
+	(
+		"Transducer",
+		(
+			"Analyzes the stimuli and the collected outputs, and produces the "
+			"measurements of the experimental frame."
+		),
+	),
+)
+
+### Names accepted as the Experimental Frame entity of an SES returned by the AI
+EF_ENTITY_NAMES = frozenset({"ef", "experimentalframe"})
 
 ### Keys accepted by the coupled model structure of the AI for the submodels,
 ### the port counts and the connections (same aliases as CoupledStructure)
@@ -1127,6 +1223,428 @@ def ses_entity_names(ses):
 
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
 #
+# Experimental Frame (EF)
+#
+## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
+
+
+def _name_key(value):
+	"""Return the comparable form of a name (lowercase letters and digits)."""
+	return "".join(character for character in str(value or "").lower() if character.isalnum())
+
+
+def _unique_entity_name(base, used):
+	"""Return ``base`` as an identifier that is not present in ``used``.
+
+	``used`` is updated with the returned name, so a sequence of calls never
+	returns the same name twice.
+	"""
+	name = _identifier(base, "Entity")
+	candidate = name
+	index = 2
+
+	while candidate.lower() in used:
+		candidate = f"{name}{index}"
+		index += 1
+
+	used.add(candidate.lower())
+
+	return candidate
+
+
+def _used_entity_names(ses):
+	"""Return the lowercase names of the entities declared by ``ses``."""
+	return {str(name).lower() for name in ses_entity_names(ses)}
+
+
+def _walk_entities(node, visit, trail=()):
+	"""Call ``visit(entity, trail)`` on every entity of an SES or of a PES.
+
+	An SES entity holds ``aspects``, ``multi_aspects`` and ``specializations``;
+	a PES entity holds ``children`` and its multiple-aspects keep ``entity``.
+	Both shapes are traversed, so the same detection works before and after the
+	pruning.
+	"""
+	if not isinstance(node, dict):
+		return
+
+	visit(node, trail)
+
+	name = str(node.get("name") or "")
+
+	for aspect in node.get("aspects") or []:
+		if not isinstance(aspect, dict):
+			continue
+
+		for child in aspect.get("entities") or []:
+			_walk_entities(child, visit, (*trail, name))
+
+	for multi_aspect in node.get("multi_aspects") or []:
+		if isinstance(multi_aspect, dict):
+			_walk_entities(multi_aspect.get("entity") or {}, visit, (*trail, name))
+
+	for specialization in node.get("specializations") or []:
+		if not isinstance(specialization, dict):
+			continue
+
+		for child in specialization.get("entities") or []:
+			_walk_entities(child, visit, (*trail, name))
+
+	for child in node.get("children") or []:
+		_walk_entities(child, visit, (*trail, name))
+
+
+def is_experimental_frame_entity(entity):
+	"""Return True when ``entity`` is the Experimental Frame of an SES."""
+	return isinstance(entity, dict) and _name_key(entity.get("name")) in EF_ENTITY_NAMES
+
+
+def experimental_frame_present(ses):
+	"""Return True when ``ses`` (or the PES pruned from it) has a frame.
+
+	The root entity is never the frame: it is the family of models that
+	contains it.
+	"""
+	found = []
+
+	def visit(entity, trail):
+		if trail and is_experimental_frame_entity(entity):
+			found.append(entity)
+
+	_walk_entities(ses, visit)
+
+	return bool(found)
+
+
+def experimental_frame_entity(descriptions=None):
+	"""Return the entity of the Experimental Frame.
+
+	``descriptions`` maps the lowercase name of a component to the description
+	written by the AI; the role of the component is used otherwise.
+	"""
+	descriptions = dict(descriptions or {})
+	components = []
+
+	for name, role in EF_COMPONENTS:
+		components.append(
+			{
+				"name": name,
+				"description": str(descriptions.get(name.lower()) or "").strip() or role,
+				"aspects": [],
+				"multi_aspects": [],
+				"specializations": [],
+			}
+		)
+
+	return {
+		"name": EXPERIMENTAL_FRAME_ENTITY,
+		"description": _(
+			"Experimental Frame of the system under study: it generates the "
+			"stimuli, collects the outputs and measures the performance."
+		),
+		"aspects": [{"name": EXPERIMENTAL_FRAME_ASPECT, "entities": components}],
+		"multi_aspects": [],
+		"specializations": [],
+	}
+
+
+def experimental_frame_descriptions(ses):
+	"""Return the descriptions the AI wrote for the components of the frame."""
+	descriptions = {}
+
+	def visit(entity, trail):
+		if not (trail and is_experimental_frame_entity(entity)):
+			return
+
+		for aspect in entity.get("aspects") or []:
+			if not isinstance(aspect, dict):
+				continue
+
+			for child in aspect.get("entities") or []:
+				key = _name_key(child.get("name"))
+				description = str(child.get("description") or "").strip()
+
+				if key and description and key not in descriptions:
+					descriptions[key] = description
+
+	_walk_entities(ses, visit)
+
+	return descriptions
+
+
+def _without_experimental_frame(entity):
+	"""Return a copy of ``entity`` without the Experimental Frame entities.
+
+	A descriptive node emptied by the removal is dropped, because the SES
+	axioms require every aspect, multiple-aspect and specialization to declare
+	at least one entity.
+	"""
+	copy = {
+		"name": str(entity.get("name") or ""),
+		"description": str(entity.get("description") or ""),
+		"aspects": [],
+		"multi_aspects": [],
+		"specializations": [],
+	}
+
+	for aspect in entity.get("aspects") or []:
+		children = [
+			child
+			for child in aspect.get("entities") or []
+			if not is_experimental_frame_entity(child)
+		]
+
+		if not children:
+			continue
+
+		copy["aspects"].append(
+			{
+				"name": str(aspect.get("name") or ""),
+				"entities": [_without_experimental_frame(child) for child in children],
+			}
+		)
+
+	for node in entity.get("multi_aspects") or []:
+		child = node.get("entity") or {}
+
+		if is_experimental_frame_entity(child):
+			continue
+
+		copy["multi_aspects"].append(
+			{
+				"name": str(node.get("name") or ""),
+				"variable": str(node.get("variable") or ""),
+				"min": node.get("min"),
+				"max": node.get("max"),
+				"entity": _without_experimental_frame(child),
+			}
+		)
+
+	for node in entity.get("specializations") or []:
+		children = [
+			child for child in node.get("entities") or [] if not is_experimental_frame_entity(child)
+		]
+
+		if len(children) >= 2:
+			copy["specializations"].append(
+				{
+					"name": str(node.get("name") or ""),
+					"entities": [_without_experimental_frame(child) for child in children],
+				}
+			)
+		elif len(children) == 1:
+			### a specialization needs two alternatives: the only one left is
+			### kept as a decomposition of the entity
+			used = {_name_key(aspect.get("name")) for aspect in copy["aspects"]}
+			name = str(node.get("name") or "part")
+
+			while _name_key(name) in used:
+				name = f"{name}Part"
+
+			copy["aspects"].append(
+				{
+					"name": name,
+					"entities": [_without_experimental_frame(children[0])],
+				}
+			)
+
+	return copy
+
+
+def strip_experimental_frame(ses):
+	"""Return ``ses`` without its Experimental Frame.
+
+	This is the inverse of :func:`ensure_experimental_frame`: the frame is
+	removed and the system under study it was wrapped with becomes the root
+	again, under the name of the family. An SES without a frame is returned
+	unchanged.
+	"""
+	ses = normalize_ses(ses)
+	base = _without_experimental_frame(ses)
+
+	### our own wrapper: root > systemStructure > [SystemUnderStudy]
+	aspects = base.get("aspects") or []
+
+	if (
+		len(aspects) == 1
+		and not base.get("multi_aspects")
+		and not base.get("specializations")
+		and _name_key(aspects[0].get("name")) == _name_key(SES_STRUCTURE_ASPECT)
+	):
+		children = aspects[0].get("entities") or []
+
+		if len(children) == 1 and _name_key(children[0].get("name")).startswith(
+			_name_key(SYSTEM_UNDER_STUDY_ENTITY)
+		):
+			sus = dict(children[0])
+			sus["name"] = str(base.get("name") or sus.get("name") or "")
+			return normalize_ses(sus)
+
+	return normalize_ses(base)
+
+
+def ensure_experimental_frame(ses, descriptions=None):
+	"""Return ``ses`` with the Experimental Frame integrated.
+
+	The SES of the system under study (SUS) is kept unchanged: a new root
+	carrying the name of the family decomposes it into the SUS and the
+	Experimental Frame, and the frame is decomposed into its Generator,
+	Acceptor and Transducer. The frame is an AND part of the model, not a
+	decision: pruning never asks the user to choose between the system and its
+	frame.
+
+	The function is deterministic and idempotent: applying it twice returns the
+	same structure, and a frame already written by the AI is replaced by this
+	one (its component descriptions are kept when they exist).
+
+	Args:
+		ses (dict): The normalized SES of the system under study.
+		descriptions (dict): Optional component descriptions overriding the
+			ones found in ``ses``.
+
+	Returns:
+		dict: The normalized SES of the family, frame included.
+	"""
+	harvested = experimental_frame_descriptions(normalize_ses(ses))
+	harvested.update(dict(descriptions or {}))
+	base = strip_experimental_frame(ses)
+
+	root_name = str(base.get("name") or SYSTEM_UNDER_STUDY_ENTITY)
+	used = _used_entity_names(base)
+	### the name of the family moves to the new root
+	used.discard(root_name.lower())
+
+	sus = dict(base)
+	sus["name"] = _unique_entity_name(SYSTEM_UNDER_STUDY_ENTITY, used)
+
+	frame = experimental_frame_entity(harvested)
+	frame["name"] = _unique_entity_name(EXPERIMENTAL_FRAME_ENTITY, used)
+
+	for component in frame["aspects"][0]["entities"]:
+		component["name"] = _unique_entity_name(component["name"], used)
+
+	return normalize_ses(
+		{
+			"name": root_name,
+			"description": str(base.get("description") or ""),
+			"aspects": [
+				{
+					"name": SES_STRUCTURE_ASPECT,
+					"entities": [sus, frame],
+				}
+			],
+			"multi_aspects": [],
+			"specializations": [],
+		}
+	)
+
+
+def experimental_frame_prompt_section():
+	"""Return the instructions describing the Experimental Frame of the SES."""
+	return [
+		("The SES must also describe the Experimental Frame (EF) of the system under study:"),
+		(
+			"- the root entity is decomposed by ONE aspect into 'SystemUnderStudy' "
+			"(which holds the decomposition of the system) and 'ExperimentalFrame';"
+		),
+		(
+			"- 'ExperimentalFrame' is decomposed by ONE aspect into exactly three "
+			"entities: 'Generator', 'Acceptor' and 'Transducer';"
+		),
+		"- Generator produces the events and the stimuli applied to the system;",
+		"- Acceptor receives and collects the outputs of the system;",
+		(
+			"- Transducer analyzes the stimuli and the collected outputs and "
+			"produces the measurements;"
+		),
+		(
+			"- the frame is a part of the model, not a choice: never put it in a "
+			"specialization and never add it as a second aspect."
+		),
+	]
+
+
+def experimental_frame_components(ses):
+	"""Return the ``(name, description)`` pairs of the frame of ``ses``."""
+	components = []
+
+	def visit(entity, trail):
+		if not (trail and is_experimental_frame_entity(entity)):
+			return
+
+		for aspect in entity.get("aspects") or []:
+			if not isinstance(aspect, dict):
+				continue
+
+			for child in aspect.get("entities") or []:
+				name = str(child.get("name") or "").strip()
+
+				if name:
+					components.append((name, str(child.get("description") or "").strip()))
+
+	_walk_entities(ses, visit)
+
+	return components
+
+
+def add_experimental_frame_submodels(structure, ses):
+	"""Declare in ``structure`` the components of the frame the AI forgot.
+
+	The frame is a part of the model, so its Generator, Acceptor and
+	Transducer must be submodels of the coupled model even when the AI answers
+	from the SES instead of a PES. The missing entries are declared with one
+	input and one output port; the couplings the AI wrote are left untouched.
+
+	``structure`` is the raw answer of the AI, modified in place and returned.
+	"""
+	if not isinstance(structure, dict):
+		return structure
+
+	components = experimental_frame_components(ses)
+
+	if not components:
+		return structure
+
+	key = next(
+		(
+			candidate
+			for candidate in SUB_MODEL_CONTAINER_KEYS
+			if isinstance(structure.get(candidate), list)
+		),
+		None,
+	)
+
+	if key is None:
+		return structure
+
+	entries = structure[key]
+	labels = {
+		str(_first_entry_value(entry, SUB_MODEL_LABEL_KEYS, "") or "").strip().lower()
+		for entry in entries
+		if isinstance(entry, dict)
+	}
+
+	for name, description in components:
+		if name.lower() in labels:
+			continue
+
+		entries.append(
+			{
+				"label": name,
+				"generate": "behavior",
+				"behavior": description
+				or _("Atomic model '{name}' of the experimental frame.").format(name=name),
+				"inputs": 1,
+				"outputs": 1,
+			}
+		)
+		labels.add(name.lower())
+
+	return structure
+
+
+## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
+#
 # Interactive pruning (PES)
 #
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
@@ -1965,6 +2483,7 @@ def pes_coupled_prompt(
 	model_name=None,
 	inputs=None,
 	outputs=None,
+	attachments_text="",
 ):
 	"""Return the prompt asking for the couplings of the PES submodels."""
 	lines = [
@@ -2006,6 +2525,14 @@ def pes_coupled_prompt(
 		),
 		"- Use port index 0 for the first port.",
 	]
+
+	attachments_text = str(attachments_text or "").strip()
+
+	if attachments_text:
+		lines += ["", attachments_text]
+
+	if experimental_frame_present(pes):
+		lines += experimental_frame_coupling_section()
 
 	if model_name:
 		lines += ["", f"Coupled model name: {model_name}"]
@@ -2313,6 +2840,22 @@ def _turtle_ontology(text):
 	return "\n".join(lines)
 
 
+def _readable_text(extension, text):
+	"""Return a readable version of ``text`` for the file ``extension``."""
+	extension = str(extension or "").lower()
+
+	if extension == ".json":
+		return _json_ontology(text)
+
+	if extension in (".xml", ".owl", ".rdf", ".xsd"):
+		return _xml_ontology(text)
+
+	if extension in (".ttl", ".nt", ".n3"):
+		return _turtle_ontology(text)
+
+	return text
+
+
 def extract_ontology_text(path, max_chars=MAX_ONTOLOGY_CHARS):
 	"""Return the text of the ontology stored in ``path``.
 
@@ -2324,21 +2867,178 @@ def extract_ontology_text(path, max_chars=MAX_ONTOLOGY_CHARS):
 		return ""
 
 	extension = os.path.splitext(str(path))[1].lower()
-	text = _read_text(path)
-
-	if extension == ".json":
-		text = _json_ontology(text)
-	elif extension in (".xml", ".owl", ".rdf", ".xsd"):
-		text = _xml_ontology(text)
-	elif extension in (".ttl", ".nt", ".n3"):
-		text = _turtle_ontology(text)
-
+	text = _readable_text(extension, _read_text(path))
 	text = text.strip()
 
 	if len(text) > max_chars:
 		text = text[:max_chars].rstrip() + "\n...[ontology truncated]"
 
 	return text
+
+
+def _read_error(path, error):
+	"""Return the error raised when ``path`` cannot be read."""
+	return SESError(
+		_("The file '{name}' cannot be read: {reason}").format(
+			name=os.path.basename(str(path)),
+			reason=" ".join(str(error).split())[:200] or _("unknown error"),
+		)
+	)
+
+
+def _pdf_attachment_text(path):
+	"""Return the text of the PDF stored in ``path``.
+
+	Raises:
+		SESError: When the PDF library is missing or the file cannot be read.
+	"""
+	try:
+		from pypdf import PdfReader
+	except ImportError:
+		try:
+			from PyPDF2 import PdfReader
+		except ImportError as error:
+			raise SESError(_("PDF files need the 'pypdf' package: pip install pypdf")) from error
+
+	try:
+		reader = PdfReader(str(path))
+
+		### a PDF protected by an empty password opens like any other file
+		if getattr(reader, "is_encrypted", False):
+			reader.decrypt("")
+
+		return "\n".join(page.extract_text() or "" for page in reader.pages)
+	except Exception as error:
+		raise _read_error(path, error) from error
+
+
+def _image_attachment_text(path):
+	"""Return the text recognized in the image stored in ``path`` (OCR).
+
+	Raises:
+		SESError: When the OCR library is missing or the image cannot be read.
+	"""
+	try:
+		from PIL import Image
+	except ImportError as error:
+		raise SESError(_("Image files need the 'pillow' package: pip install pillow")) from error
+
+	try:
+		import pytesseract
+	except ImportError as error:
+		raise SESError(
+			_(
+				"Image files need the 'pytesseract' package: pip install pytesseract "
+				"(the Tesseract program must also be installed)"
+			)
+		) from error
+
+	try:
+		with Image.open(str(path)) as image:
+			return pytesseract.image_to_string(image)
+	except Exception as error:
+		raise _read_error(path, error) from error
+
+
+def extract_attachment_text(path, max_chars=MAX_ATTACHMENT_CHARS):
+	"""Return the text of the attachment stored in ``path``.
+
+	PDF files are read with ``pypdf``, images are recognized with
+	``pytesseract``, and every other file is read as text (JSON, XML/OWL/RDF
+	and Turtle files are made readable first). The result is truncated to
+	``max_chars`` characters.
+
+	Raises:
+		SESError: When the file cannot be read, or when the library its format
+			needs is not installed.
+	"""
+	if not path:
+		return ""
+
+	path = str(path)
+	extension = os.path.splitext(path)[1].lower()
+
+	if not os.path.isfile(path):
+		raise SESError(_("The file '{name}' does not exist.").format(name=os.path.basename(path)))
+
+	if extension in PDF_ATTACHMENT_EXTENSIONS:
+		text = _pdf_attachment_text(path)
+	elif extension in IMAGE_ATTACHMENT_EXTENSIONS:
+		text = _image_attachment_text(path)
+	else:
+		try:
+			text = _readable_text(extension, _read_text(path))
+		except OSError as error:
+			raise _read_error(path, error) from error
+
+	text = text.strip()
+
+	if len(text) > max_chars:
+		text = text[:max_chars].rstrip() + "\n...[attachment truncated]"
+
+	return text
+
+
+def attachments_prompt_text(attachments, max_chars=MAX_ATTACHMENTS_CHARS):
+	"""Return the attachment block sent to the AI (empty without attachment).
+
+	``attachments`` is a list of ``{"path": ..., "text": ...}`` entries. Each
+	file is introduced by its name and the whole block is bounded by
+	``max_chars`` characters, so a large attachment cannot take the place of
+	the request.
+	"""
+	blocks = []
+	remaining = max(0, int(max_chars))
+
+	for attachment in attachments or []:
+		if not isinstance(attachment, dict):
+			continue
+
+		text = str(attachment.get("text") or "").strip()
+
+		if not text:
+			continue
+
+		name = os.path.basename(str(attachment.get("path") or "")) or _("attachment")
+
+		if remaining <= 0:
+			blocks.append(
+				_("### {name}\n(omitted: the attachments budget is exhausted)").format(name=name)
+			)
+			continue
+
+		if len(text) > remaining:
+			text = text[:remaining].rstrip() + "\n...[attachment truncated]"
+
+		remaining -= len(text)
+		blocks.append(f"### {name}\n{text}")
+
+	if not blocks:
+		return ""
+
+	return (
+		"Attached documents (extra context):\n<<<ATTACHMENTS\n"
+		+ "\n\n".join(blocks)
+		+ "\nATTACHMENTS>>>"
+	)
+
+
+def attachment_wildcard():
+	"""Return the wildcard of the file dialog of the attachments."""
+	supported = (
+		"*.pdf;*.txt;*.md;*.json;*.xml;*.owl;*.rdf;*.ttl;*.csv;*.log;"
+		"*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp"
+	)
+
+	return "|".join(
+		[
+			_("Supported files") + "|" + supported,
+			_("PDF files") + "|*.pdf",
+			_("Text files") + "|*.txt;*.md;*.csv;*.log;*.json;*.xml;*.owl;*.rdf;*.ttl",
+			_("Images") + "|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp",
+			_("All files") + "|*.*",
+		]
+	)
 
 
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
@@ -2348,13 +3048,18 @@ def extract_ontology_text(path, max_chars=MAX_ONTOLOGY_CHARS):
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
 
 
-def ses_system_prompt():
+def ses_system_prompt(experimental_frame=False):
 	"""Return the system prompt used to generate a System Entity Structure.
 
 	The definitions follow the SES toolbox of the CEA, Wismar University of
 	Applied Sciences (SES elements and axioms).
+
+	When ``experimental_frame`` is True, the prompt also asks for the
+	Experimental Frame of the system under study. The frame is enforced
+	afterwards by :func:`ensure_experimental_frame`: the instructions only
+	let the AI describe its components for the request.
 	"""
-	return """You are an expert in System Entity Structures (SES) as defined by the
+	prompt = """You are an expert in System Entity Structures (SES) as defined by the
 SES toolbox of the CEA (Wismar University of Applied Sciences) and in DEVS
 coupled models built with DEVSimPy.
 
@@ -2458,8 +3163,13 @@ Expected JSON shape (the entity shape is recursive):
 }
 """
 
+	if experimental_frame:
+		prompt += "\n" + "\n".join(experimental_frame_prompt_section()) + "\n"
 
-def ses_user_prompt(prompt, ontology_text, model_name=None):
+	return prompt
+
+
+def ses_user_prompt(prompt, ontology_text, model_name=None, attachments_text=""):
 	"""Return the user prompt asking for a System Entity Structure."""
 	lines = [("Design the System Entity Structure (SES) of a family of DEVSimPy coupled models.")]
 
@@ -2475,6 +3185,12 @@ def ses_user_prompt(prompt, ontology_text, model_name=None):
 		lines.append("ONTOLOGY>>>")
 	else:
 		lines.append("No ontology was provided: derive the entity names from the request.")
+
+	attachments_text = str(attachments_text or "").strip()
+
+	if attachments_text:
+		lines.append("")
+		lines.append(attachments_text)
 
 	lines.append("")
 	lines.append("User request:")
@@ -2527,7 +3243,7 @@ def ses_repair_prompt(prompt, answer, error, model_name=None):
 	return "\n".join(lines)
 
 
-def coupled_prompt_from_ses(prompt, ses):
+def coupled_prompt_from_ses(prompt, ses, attachments_text=""):
 	"""Return the prompt asking for a coupled model consistent with ``ses``."""
 	lines = [
 		(
@@ -2552,6 +3268,17 @@ def coupled_prompt_from_ses(prompt, ses):
 		),
 		("- Use the entity names of the SES (sanitized as Python identifiers) as submodel labels."),
 		"- Keep the couplings and the port counts consistent with the request.",
+	]
+
+	attachments_text = str(attachments_text or "").strip()
+
+	if attachments_text:
+		lines += ["", attachments_text]
+
+	if experimental_frame_present(ses):
+		lines += experimental_frame_coupling_section()
+
+	lines += [
 		"",
 		"User request:",
 		str(prompt or "").strip() or "Build the coupled model described by the SES.",
@@ -2562,6 +3289,31 @@ def coupled_prompt_from_ses(prompt, ses):
 	return "\n".join(lines)
 
 
+def experimental_frame_coupling_section():
+	"""Return the instructions coupling the Experimental Frame to the system."""
+	return [
+		"",
+		"Experimental Frame (EF) of the system under study:",
+		(
+			"- The Generator produces the events and the stimuli: couple it to the "
+			"inputs of the system under study."
+		),
+		(
+			"- The Acceptor collects the outputs: couple the outputs of the system "
+			"under study to it."
+		),
+		(
+			"- The Transducer analyzes the stimuli and the collected outputs and "
+			"produces the measurements: couple the Generator and the Acceptor to it."
+		),
+		(
+			"- The Generator, the Acceptor and the Transducer are atomic submodels "
+			"like the others: declare them in 'submodels' and couple them in "
+			"'connections'."
+		),
+	]
+
+
 ### System message of the questions asked while the SES is pruned
 PRUNING_SYSTEM_PROMPT = (
 	"You guide the interactive pruning of a System Entity Structure (SES). "
@@ -2570,7 +3322,7 @@ PRUNING_SYSTEM_PROMPT = (
 )
 
 
-def pruning_question_prompt(decision, prompt, ontology_text="", context=None):
+def pruning_question_prompt(decision, prompt, ontology_text="", context=None, attachments_text=""):
 	"""Return the prompt asking the AI to word one pruning question."""
 	lines = [
 		"You guide the interactive pruning of a System Entity Structure (SES).",
@@ -2583,6 +3335,11 @@ def pruning_question_prompt(decision, prompt, ontology_text="", context=None):
 
 	if ontology_text:
 		lines += ["", "Ontology extract:", _head(ontology_text, 4000)]
+
+	attachments_text = str(attachments_text or "").strip()
+
+	if attachments_text:
+		lines += ["", "Attached documents (extract):", _head(attachments_text, 4000)]
 
 	lines += ["", "Current entity: " + " > ".join(decision.get("trail") or ())]
 
@@ -2834,13 +3591,21 @@ def generate_ses(
 	prompt,
 	ontology_text="",
 	model_name=None,
+	experimental_frame=False,
+	attachments_text="",
 	on_token=None,
 	stop_event=None,
 ):
 	"""Generate and normalize a SES from a prompt and an optional ontology.
 
 	``ontology_text`` may be empty: the entity names are then derived from
-	the prompt only.
+	the prompt only. ``attachments_text`` is the optional block built from
+	the attached files (see :func:`attachments_prompt_text`).
+
+	When ``experimental_frame`` is True, the Experimental Frame of the system
+	under study is integrated into the SES (see
+	:func:`ensure_experimental_frame`). The structure of the frame does not
+	depend on the answer of the AI, which only describes its components.
 
 	One repair round-trip is attempted when the AI returns a structure that
 	breaks the SES rules: the model is shown its answer and the error, then
@@ -2852,18 +3617,25 @@ def generate_ses(
 
 	from CoupledStructure import CoupledStructureError, parse_json_object
 
-	system_prompt = ses_system_prompt()
+	system_prompt = ses_system_prompt(experimental_frame=experimental_frame)
 	answer = adapter.generate_output(
-		ses_user_prompt(prompt, ontology_text, model_name=model_name),
+		ses_user_prompt(
+			prompt,
+			ontology_text,
+			model_name=model_name,
+			attachments_text=attachments_text,
+		),
 		system_prompt=system_prompt,
 		on_token=on_token,
 		stop_event=stop_event,
 	)
 
 	try:
-		return normalize_ses(parse_json_object(answer))
+		ses = normalize_ses(parse_json_object(answer))
 	except (SESError, CoupledStructureError) as error:
 		first_error = error
+	else:
+		return _with_experimental_frame(ses, experimental_frame)
 
 	### a stopped generation is not repaired
 	if stop_event is not None and stop_event.is_set():
@@ -2877,7 +3649,7 @@ def generate_ses(
 	)
 
 	try:
-		return normalize_ses(parse_json_object(answer))
+		ses = normalize_ses(parse_json_object(answer))
 	except (SESError, CoupledStructureError) as error:
 		raise SESError(
 			_(
@@ -2887,6 +3659,16 @@ def generate_ses(
 				"Try again, or rephrase the request."
 			).format(first=first_error, second=error)
 		) from error
+
+	return _with_experimental_frame(ses, experimental_frame)
+
+
+def _with_experimental_frame(ses, experimental_frame):
+	"""Return ``ses`` with its Experimental Frame, or ``ses`` unchanged."""
+	if not experimental_frame:
+		return ses
+
+	return ensure_experimental_frame(ses)
 
 
 def _first_entry_value(mapping, keys, default=None):
@@ -3036,6 +3818,7 @@ def generate_coupled_structure(
 	inputs=None,
 	outputs=None,
 	generate_atomic_code=True,
+	attachments_text="",
 	on_token=None,
 	stop_event=None,
 ):
@@ -3046,7 +3829,7 @@ def generate_coupled_structure(
 	from CoupledStructure import normalize_coupled_structure, parse_json_object
 
 	raw = adapter.generate_coupled_model_json(
-		coupled_prompt_from_ses(prompt, ses),
+		coupled_prompt_from_ses(prompt, ses, attachments_text=attachments_text),
 		catalog=catalog,
 		model_name=model_name,
 		inputs=inputs,
@@ -3057,7 +3840,11 @@ def generate_coupled_structure(
 	)
 
 	return normalize_coupled_structure(
-		grow_declared_ports(parse_json_object(raw), inputs=inputs, outputs=outputs),
+		grow_declared_ports(
+			add_experimental_frame_submodels(parse_json_object(raw), ses),
+			inputs=inputs,
+			outputs=outputs,
+		),
 		catalog=catalog,
 		name=model_name,
 		inputs=inputs,
@@ -3074,6 +3861,7 @@ def generate_coupled_structure_from_pes(
 	inputs=None,
 	outputs=None,
 	generate_atomic_code=True,
+	attachments_text="",
 	on_token=None,
 	stop_event=None,
 ):
@@ -3102,6 +3890,7 @@ def generate_coupled_structure_from_pes(
 			model_name=model_name,
 			inputs=inputs,
 			outputs=outputs,
+			attachments_text=attachments_text,
 		),
 		catalog=catalog,
 		model_name=model_name,
@@ -3346,6 +4135,8 @@ def build_ses_payload(
 	pes=None,
 	pruning_answers=None,
 	output_dir="",
+	experimental_frame=False,
+	attachments=None,
 ):
 	"""Return the payload stored in the model archive."""
 	return {
@@ -3356,11 +4147,20 @@ def build_ses_payload(
 			"path": str(ontology_path or ""),
 			"text": str(ontology_text or ""),
 		},
+		"attachments": [
+			{
+				"path": str(attachment.get("path") or ""),
+				"text": str(attachment.get("text") or ""),
+			}
+			for attachment in attachments or []
+			if isinstance(attachment, dict)
+		],
 		"ses": ses,
 		"structure": structure,
 		"pes": pes,
 		"pruning_answers": pruning_answers,
 		"output_dir": str(output_dir or ""),
+		"experimental_frame": bool(experimental_frame),
 		"generated_at": datetime.now().astimezone().isoformat(),
 	}
 
@@ -3599,6 +4399,147 @@ def _model_directory(canvas=None, preferred=None):
 	return os.getcwd()
 
 
+### Configuration of the plug-in -------------------------------------------
+### The settings are stored in a file next to this module (in the plug-in
+### directory) so that no DEVSimPy file is modified. SES_GENERATOR_CONFIG can
+### point to another file, which is useful when the plug-in directory is read
+### only (a site-packages installation, for instance).
+PLUGIN_CONFIG_FILENAME = "ses_generator.cfg"
+
+### Values used when the configuration file is missing or incomplete
+DEFAULT_PLUGIN_CONFIG = {
+	"ontology": True,
+	"attachments": True,
+	"output_dir": "",
+}
+
+### configuration loaded once (see plugin_config)
+_plugin_config = None
+
+
+def plugin_config_path():
+	"""Return the configuration file of the plug-in."""
+	path = os.environ.get("SES_GENERATOR_CONFIG", "").strip()
+
+	if path:
+		return path
+
+	return os.path.join(os.path.dirname(os.path.abspath(__file__)), PLUGIN_CONFIG_FILENAME)
+
+
+def _config_flag(value, default):
+	"""Return the boolean written in the configuration file."""
+	if isinstance(value, bool):
+		return value
+
+	text = str(value or "").strip().lower()
+
+	if text in ("1", "yes", "true", "on", "y"):
+		return True
+
+	if text in ("0", "no", "false", "off", "n"):
+		return False
+
+	return default
+
+
+def load_plugin_config(path=None):
+	"""Read the configuration of the plug-in (the defaults when it is missing).
+
+	The file is a plain ``key = value`` list, one setting per line, with ``#``
+	comment lines. An unknown key or an unreadable file is ignored: the
+	defaults keep the assistant usable.
+	"""
+	config = dict(DEFAULT_PLUGIN_CONFIG)
+	path = path or plugin_config_path()
+
+	try:
+		with open(path, encoding="utf-8") as stream:
+			lines = stream.readlines()
+	except OSError:
+		### no configuration yet: the defaults are used
+		return config
+
+	for line in lines:
+		line = line.strip()
+
+		if not line or line.startswith("#") or "=" not in line:
+			continue
+
+		key, value = line.split("=", 1)
+		key = key.strip().lower()
+		value = value.strip()
+
+		if key in ("ontology", "attachments"):
+			config[key] = _config_flag(value, DEFAULT_PLUGIN_CONFIG[key])
+		elif key == "output_dir":
+			config["output_dir"] = value
+
+	return config
+
+
+def plugin_config():
+	"""Return the configuration of the plug-in (read once, then cached)."""
+	global _plugin_config
+
+	if _plugin_config is None:
+		_plugin_config = load_plugin_config()
+
+	return dict(_plugin_config)
+
+
+def reload_plugin_config():
+	"""Forget the cached configuration (it is read again on next use)."""
+	global _plugin_config
+
+	_plugin_config = None
+
+	return plugin_config()
+
+
+def save_plugin_config(config):
+	"""Write the configuration file of the plug-in and return its path."""
+	global _plugin_config
+
+	merged = {
+		"ontology": _config_flag(config.get("ontology"), DEFAULT_PLUGIN_CONFIG["ontology"]),
+		"attachments": _config_flag(
+			config.get("attachments"), DEFAULT_PLUGIN_CONFIG["attachments"]
+		),
+		"output_dir": str(config.get("output_dir") or "").strip(),
+	}
+
+	path = plugin_config_path()
+	directory = os.path.dirname(path)
+
+	if directory and not os.path.isdir(directory):
+		os.makedirs(directory, exist_ok=True)
+
+	text = (
+		"# SES generator plug-in configuration\n"
+		"#\n"
+		"# ontology = yes|no        allow an ontology file in the request\n"
+		"# attachments = yes|no     allow PDF, text and image files\n"
+		"# output_dir = <folder>    default folder of the generated models\n"
+		"\n"
+		f"ontology = {'yes' if merged['ontology'] else 'no'}\n"
+		f"attachments = {'yes' if merged['attachments'] else 'no'}\n"
+		f"output_dir = {merged['output_dir']}\n"
+	)
+
+	### the file is replaced atomically: a failed write keeps the old settings
+	temporary = path + ".tmp"
+
+	with open(temporary, "w", encoding="utf-8", newline="\n") as stream:
+		stream.write(text)
+
+	os.replace(temporary, path)
+
+	_plugin_config = merged
+
+	return path
+
+
 def _remember_output_dir(directory):
 	"""Remember the output folder of the assistant (also across sessions)."""
 	global _last_output_dir
@@ -3611,16 +4552,17 @@ def _remember_output_dir(directory):
 	_last_output_dir = directory
 
 	try:
-		from Utilities import getTopLevelWindow
+		config = plugin_config()
 
-		config = getattr(getTopLevelWindow(), "cfg", None)
+		if config.get("output_dir") == directory:
+			### the configuration already holds this folder
+			return _last_output_dir
 
-		if config is not None:
-			config.Write("ses_output_dir", directory)
-			config.Flush()
-	except Exception:  # noqa: S110
-		### the folder is only remembered for the current session
-		pass
+		config["output_dir"] = directory
+		save_plugin_config(config)
+	except OSError as error:
+		### a read-only plug-in directory keeps the folder for this session
+		_log(f"The output folder could not be stored: {error}")
 
 	return _last_output_dir
 
@@ -3632,16 +4574,27 @@ def _restore_output_dir():
 	if _last_output_dir:
 		return _last_output_dir
 
+	### the default folder chosen in the plug-in settings
+	directory = str(plugin_config().get("output_dir") or "").strip()
+
+	if directory and os.path.isdir(directory):
+		_last_output_dir = directory
+		return _last_output_dir
+
+	### the folder remembered by the versions that used the DEVSimPy settings:
+	### it is moved into the plug-in configuration so that this file is the
+	### only place where the settings are stored
 	try:
 		from Utilities import getTopLevelWindow
 
 		config = getattr(getTopLevelWindow(), "cfg", None)
 
 		if config is not None:
-			directory = str(config.Read("ses_output_dir") or "").strip()
+			legacy = str(config.Read("ses_output_dir") or "").strip()
 
-			if directory and os.path.isdir(directory):
-				_last_output_dir = directory
+			if legacy and os.path.isdir(legacy):
+				_last_output_dir = legacy
+				_remember_output_dir(legacy)
 	except Exception:  # noqa: S110
 		### no configuration: the default folder is used
 		pass
@@ -4018,6 +4971,523 @@ class GenerationLog:
 		self.header.GetParent().Layout()
 
 
+## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
+#
+# AI performance metrics and trace
+#
+## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
+
+
+def format_duration(seconds):
+	"""Return a short human readable duration."""
+	seconds = max(0.0, float(seconds or 0.0))
+
+	if seconds < 60:
+		return _("{seconds:.1f} s").format(seconds=seconds)
+
+	minutes, seconds = divmod(seconds, 60)
+
+	return _("{minutes:.0f} min {seconds:02.0f} s").format(
+		minutes=minutes,
+		seconds=seconds,
+	)
+
+
+def adapter_model_name(adapter):
+	"""Return the name of the AI model served by ``adapter``, or ''."""
+	for attribute in ("model_name", "model", "MODEL"):
+		value = getattr(adapter, attribute, "")
+
+		if isinstance(value, str) and value.strip():
+			return value.strip()
+
+	return ""
+
+
+def context_characters(prompt="", system_prompt="", messages_history=None):
+	"""Return the number of characters sent to the AI for one request."""
+	characters = len(str(prompt or "")) + len(str(system_prompt or ""))
+
+	for message in messages_history or []:
+		if isinstance(message, dict):
+			characters += len(str(message.get("content") or ""))
+
+	return characters
+
+
+def _tokens(characters):
+	"""Return the estimated number of tokens of ``characters`` characters."""
+	return float(characters or 0) / float(TOKEN_CHARACTERS)
+
+
+class LLMRun:
+	"""Measure the AI requests of one generation run and keep their trace.
+
+	The providers do not expose the same information: the duration, the
+	streamed text and the number of requests are always measured, while the
+	token counts are estimated from the text (``TOKEN_CHARACTERS``) because
+	only some providers report their own usage. Everything degrades to a
+	plain duration when the provider streams nothing.
+
+	The collector is thread safe: :meth:`begin`, :meth:`add_token` and
+	:meth:`end` run in the worker thread, :meth:`snapshot` in the GUI thread.
+	"""
+
+	def __init__(self, label="", model=""):
+		self.label = str(label or "")
+		self.model = str(model or "")
+		### called with a snapshot while the run progresses (throttled)
+		self.on_update = None
+		self._lock = threading.Lock()
+		self._requests = []
+		self._current = None
+		self._started = None
+		self._finished = None
+		self._last_update = 0.0
+
+	### ------------------------------------------------------------------
+	### Requests (worker thread)
+	### ------------------------------------------------------------------
+	def begin(self, kind, context=0):
+		"""Start a request of ``kind`` and return it."""
+		now = time.monotonic()
+
+		with self._lock:
+			if self._started is None:
+				self._started = now
+
+			request = {
+				"kind": str(kind or _("request")),
+				"context": int(context or 0),
+				"started": now,
+				"first_token": None,
+				"finished": None,
+				"characters": 0,
+				"answer": "",
+				"error": "",
+				"trace": [],
+			}
+			self._requests.append(request)
+			self._current = request
+
+		self._notify(force=True)
+		return request
+
+	def add_token(self, text):
+		"""Record a streamed token and notify the live view."""
+		if not text:
+			return
+
+		with self._lock:
+			request = self._current
+
+			if request is None:
+				return
+
+			if request["first_token"] is None:
+				request["first_token"] = time.monotonic()
+
+			request["characters"] += len(text)
+			request["trace"].append(str(text))
+
+		self._notify()
+
+	def end(self, answer="", error=""):
+		"""Close the current request with its final answer or its error."""
+		with self._lock:
+			request = self._current
+
+			if request is None:
+				return
+
+			request["finished"] = time.monotonic()
+			request["answer"] = str(answer or "")
+			request["error"] = str(error or "")
+
+			### a provider that does not stream still has an answer
+			if not request["characters"] and request["answer"]:
+				request["characters"] = len(request["answer"])
+
+			self._current = None
+			self._finished = request["finished"]
+
+		self._notify(force=True)
+
+	def callback(self, on_token=None):
+		"""Return a token callback that records the stream then forwards it."""
+
+		def record(text):
+			self.add_token(text)
+
+			if on_token is not None:
+				on_token(text)
+
+		return record
+
+	def request(self, kind, context, call, on_token=None):
+		"""Run ``call(callback)`` as one measured request and return its answer."""
+		self.begin(kind, context)
+
+		try:
+			answer = call(self.callback(on_token))
+		except BaseException as error:
+			self.end(error=str(error))
+			raise
+
+		self.end(answer)
+		return answer
+
+	### ------------------------------------------------------------------
+	### Snapshot (any thread)
+	### ------------------------------------------------------------------
+	def _notify(self, force=False):
+		"""Send a throttled snapshot to ``on_update``."""
+		if self.on_update is None:
+			return
+
+		now = time.monotonic()
+
+		if not force and now - self._last_update < METRICS_REFRESH_SECONDS:
+			return
+
+		self._last_update = now
+
+		try:
+			self.on_update(self.snapshot(trace=True))
+		except Exception as error:
+			### the live view is informative: it never breaks a generation
+			_log(f"LLM metrics update failed: {error}")
+
+	def snapshot(self, trace=False):
+		"""Return the metrics of the run as a plain dictionary."""
+		with self._lock:
+			requests = list(self._requests)
+			current = self._current
+			started = self._started
+			finished = self._finished
+
+		now = time.monotonic()
+		context = sum(request["context"] for request in requests)
+		characters = sum(request["characters"] for request in requests)
+		generated = 0.0
+
+		for request in requests:
+			begin = request["first_token"] or request["started"]
+			stop = request["finished"] if request["finished"] is not None else now
+			generated += max(0.0, stop - begin)
+
+		if started is None:
+			elapsed = 0.0
+		elif current is None and finished is not None:
+			elapsed = finished - started
+		else:
+			elapsed = now - started
+
+		tokens = _tokens(characters)
+		first = next(
+			(request["first_token"] for request in requests if request["first_token"]),
+			None,
+		)
+
+		snapshot = {
+			"label": self.label,
+			"model": self.model,
+			"requests": len(requests),
+			"context": context,
+			"context_tokens": _tokens(context),
+			"characters": characters,
+			"tokens": tokens,
+			"elapsed": elapsed,
+			"generated": generated,
+			"rate": (tokens / max(generated, MIN_RATE_SECONDS)) if characters else 0.0,
+			"running": current is not None,
+			"kind": current["kind"] if current is not None else "",
+			"first_token": (first - started) if (first and started) else None,
+			"error": next(
+				(request["error"] for request in reversed(requests) if request["error"]),
+				"",
+			),
+		}
+
+		if trace:
+			snapshot["trace"] = self._trace_text(requests)
+
+		return snapshot
+
+	def summary(self):
+		"""Return one line describing the performance of the run."""
+		snapshot = self.snapshot()
+		parts = []
+
+		if snapshot["model"]:
+			parts.append(snapshot["model"])
+
+		parts.append(_("{rate:.1f} tok/s").format(rate=snapshot["rate"]))
+		parts.append(_("{tokens:.0f} token(s)").format(tokens=snapshot["tokens"]))
+		parts.append(format_duration(snapshot["elapsed"]))
+		parts.append(_("{count} request(s)").format(count=snapshot["requests"]))
+
+		if snapshot["first_token"] is not None:
+			parts.append(_("first token after {delay:.1f} s").format(delay=snapshot["first_token"]))
+
+		return " · ".join(parts)
+
+	### ------------------------------------------------------------------
+	### Trace
+	### ------------------------------------------------------------------
+	def _trace_text(self, requests):
+		"""Return the trace of ``requests``, ready to be displayed."""
+		blocks = []
+		remaining = MAX_TRACE_CHARS
+
+		for index, request in enumerate(requests, 1):
+			if remaining <= 0:
+				blocks.append(_("... the trace is truncated."))
+				break
+
+			block = self._request_header(request, index)
+			text = "".join(request["trace"]) or request["answer"]
+
+			if text:
+				block += "\n" + text
+
+			if request["error"]:
+				block += "\n" + _("error: {error}").format(error=request["error"])
+
+			blocks.append(block[:remaining])
+			remaining -= min(len(block), remaining)
+
+		return "\n\n".join(blocks)
+
+	def _request_header(self, request, index):
+		"""Return the header line of one traced request."""
+		begin = request["first_token"] or request["started"]
+		stop = request["finished"] if request["finished"] is not None else time.monotonic()
+		duration = max(0.0, stop - begin)
+		tokens = _tokens(request["characters"])
+		rate = (tokens / max(duration, MIN_RATE_SECONDS)) if request["characters"] else 0.0
+		parts = [
+			_("request {index}: {kind}").format(index=index, kind=request["kind"]),
+			_("context {characters} char(s) (~{tokens:.0f} token(s))").format(
+				characters=request["context"],
+				tokens=_tokens(request["context"]),
+			),
+			_("{characters} char(s) (~{tokens:.0f} token(s)) in {duration}").format(
+				characters=request["characters"],
+				tokens=tokens,
+				duration=format_duration(duration),
+			),
+			_("{rate:.1f} tok/s").format(rate=rate),
+		]
+
+		if request["finished"] is None:
+			parts.append(_("running"))
+
+		return "=== " + " · ".join(parts) + " ==="
+
+
+class TracedAdapter:
+	"""Proxy of an AI adapter measuring every request in an :class:`LLMRun`.
+
+	The adapters do not expose their token usage, so the proxy records the
+	context size, the streamed text and the duration of each call at the
+	point where the prompt and the stream are both visible. Every other
+	attribute is forwarded to the wrapped adapter, so the proxy is a drop-in
+	replacement.
+	"""
+
+	def __init__(self, adapter, run):
+		self._adapter = adapter
+		self._run = run
+		### the accepted keyword arguments are cached per adapter method
+		self._signatures = {}
+
+	def __getattr__(self, name):
+		return getattr(self._adapter, name)
+
+	def _arguments(self, method, arguments):
+		"""Keep only the keyword arguments that ``method`` accepts."""
+		name = getattr(method, "__name__", "")
+
+		if name not in self._signatures:
+			try:
+				parameters = inspect.signature(method).parameters
+			except (TypeError, ValueError):
+				parameters = None
+
+			self._signatures[name] = parameters
+
+		parameters = self._signatures[name]
+
+		if parameters is None:
+			return arguments
+
+		if any(
+			parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
+		):
+			return arguments
+
+		return {key: value for key, value in arguments.items() if key in parameters}
+
+	def _invoke(self, method, positional, arguments):
+		"""Call ``method`` with the keyword arguments it accepts."""
+		return method(*positional, **self._arguments(method, arguments))
+
+	def generate_output(
+		self,
+		prompt="",
+		system_prompt="",
+		messages_history=None,
+		on_token=None,
+		stop_event=None,
+	):
+		context = context_characters(prompt, system_prompt, messages_history)
+
+		def call(callback):
+			return self._invoke(
+				self._adapter.generate_output,
+				(prompt,),
+				{
+					"system_prompt": system_prompt,
+					"messages_history": messages_history,
+					"on_token": callback,
+					"stop_event": stop_event,
+				},
+			)
+
+		return self._run.request(_("answer"), context, call, on_token)
+
+	def generate_coupled_model_json(
+		self,
+		prompt,
+		catalog=None,
+		model_name=None,
+		inputs=None,
+		outputs=None,
+		previous_structure=None,
+		history=None,
+		generate_atomic_code=True,
+		on_token=None,
+		stop_event=None,
+	):
+		### the adapter builds its system prompt from the catalog: measure it
+		### here so the context size is the real one
+		context = len(str(prompt or ""))
+
+		try:
+			from CoupledStructure import coupled_system_prompt
+
+			context += len(
+				coupled_system_prompt(catalog, generate_atomic_code=generate_atomic_code)
+			)
+		except Exception:
+			context += len(str(getattr(self._adapter, "base_prompt", "") or ""))
+
+		def call(callback):
+			return self._invoke(
+				self._adapter.generate_coupled_model_json,
+				(prompt,),
+				{
+					"catalog": catalog,
+					"model_name": model_name,
+					"inputs": inputs,
+					"outputs": outputs,
+					"previous_structure": previous_structure,
+					"history": history,
+					"generate_atomic_code": generate_atomic_code,
+					"on_token": callback,
+					"stop_event": stop_event,
+				},
+			)
+
+		return self._run.request(_("coupled structure"), context, call, on_token)
+
+	def generate_model_json(self, prompt, on_token=None, stop_event=None):
+		### the specification prompt is completed by the adapter's base prompt
+		context = len(str(prompt or "")) + len(str(getattr(self._adapter, "base_prompt", "") or ""))
+
+		def call(callback):
+			return self._invoke(
+				self._adapter.generate_model_json,
+				(prompt,),
+				{"on_token": callback, "stop_event": stop_event},
+			)
+
+		return self._run.request(_("atomic specification"), context, call, on_token)
+
+	def generate_model_code(self, model_json=None, on_token=None, stop_event=None):
+		context = len(str(getattr(self._adapter, "base_prompt", "") or ""))
+
+		try:
+			context += len(json.dumps(model_json or {}, ensure_ascii=False))
+		except (TypeError, ValueError):
+			pass
+
+		def call(callback):
+			return self._invoke(
+				self._adapter.generate_model_code,
+				(model_json,),
+				{"on_token": callback, "stop_event": stop_event},
+			)
+
+		return self._run.request(_("atomic code"), context, call, on_token)
+
+
+def metrics_text(snapshot):
+	"""Return one line describing the AI performance of a run."""
+	parts = []
+
+	if snapshot.get("running"):
+		parts.append(_("Generating..."))
+
+	if snapshot.get("model"):
+		parts.append(str(snapshot["model"]))
+
+	if snapshot.get("characters"):
+		parts.append(_("{rate:.1f} tok/s").format(rate=snapshot.get("rate") or 0.0))
+		parts.append(_("{tokens:.0f} token(s)").format(tokens=snapshot.get("tokens") or 0.0))
+	elif snapshot.get("running"):
+		### nothing was streamed yet: a rate of zero would be misleading
+		parts.append(_("waiting for the first token..."))
+
+	parts.append(
+		_("context {characters} char(s) (~{tokens:.0f} token(s))").format(
+			characters=snapshot.get("context") or 0,
+			tokens=snapshot.get("context_tokens") or 0.0,
+		)
+	)
+	parts.append(format_duration(snapshot.get("elapsed") or 0.0))
+	parts.append(_("{count} request(s)").format(count=snapshot.get("requests") or 0))
+
+	if snapshot.get("error"):
+		parts.append(
+			_("last error: {error}").format(error=" ".join(str(snapshot["error"]).split())[:120])
+		)
+
+	return " · ".join(parts)
+
+
+def _wrapped_lines(text, width, control):
+	"""Return ``text`` broken into lines that fit in ``width`` pixels."""
+	lines = []
+
+	for paragraph in str(text or "").splitlines():
+		line = ""
+
+		for word in paragraph.split(" "):
+			candidate = word if not line else f"{line} {word}"
+
+			if line and control.GetTextExtent(candidate)[0] > width:
+				lines.append(line)
+				line = word
+			else:
+				line = candidate
+
+		lines.append(line)
+
+	return "\n".join(lines)
+
+
 class WrappedLabel(wx.StaticText):
 	"""Static text that wraps to the width of its parent.
 
@@ -4052,23 +5522,53 @@ class WrappedLabel(wx.StaticText):
 		"""Return the text before wrapping."""
 		return self._raw_text
 
-	def _wrap(self):
-		parent_width = self.GetParent().GetClientSize().width - 20
-		laid_out = parent_width >= 280
-		width = parent_width if laid_out else self._hint
+	def Wrap(self, width):
+		"""Wrap the text to ``width`` pixels.
+
+		``wx.StaticText.Wrap`` calls the virtual ``SetLabel``, which this class
+		overrides: wx would store the wrapped text as the text of the label
+		(and ``GetLabel`` would return the line breaks). The width is applied
+		here instead and the original text is kept.
+		"""
+		self._wrap(int(width or 0))
+
+	def _relayout(self):
+		"""Lay out the closest ancestor that owns a sizer.
+
+		The parent of a label is often a ``wx.StaticBox``, whose sizer belongs
+		to the panel around it: laying out the box itself does nothing and the
+		label keeps the height of its previous text, which clips the new one.
+		"""
+		window = self.GetParent()
+
+		while window is not None:
+			if window.GetSizer() is not None:
+				window.Layout()
+				return
+
+			window = window.GetParent()
+
+	def _wrap(self, width=None):
+		"""Wrap the text to ``width`` pixels (the parent width by default)."""
+		if width:
+			laid_out = True
+		else:
+			parent_width = self.GetParent().GetClientSize().width - 20
+			laid_out = parent_width >= 280
+			width = parent_width if laid_out else self._hint
 
 		if width == self._wrap_width:
 			return
 
 		self._wrap_width = width
-		wx.StaticText.SetLabel(self, self._raw_text)
-
-		if self._raw_text:
-			self.Wrap(width)
+		### the text is broken here instead of wx.StaticText.Wrap: Wrap calls
+		### the virtual SetLabel, which this class overrides, so wx would
+		### display the unwrapped text again
+		wx.StaticText.SetLabel(self, _wrapped_lines(self._raw_text, width, self))
 
 		### the text is wrapped again by the first size event of the parent
 		if laid_out:
-			self.GetParent().Layout()
+			self._relayout()
 
 	def _on_parent_size(self, event):
 		event.Skip()
@@ -4226,6 +5726,7 @@ class SESPruningDialog(wx.Dialog):
 		adapter=None,
 		session=None,
 		answers=None,
+		attachments_text="",
 	):
 		screen_width, screen_height = wx.DisplaySize()
 
@@ -4239,6 +5740,7 @@ class SESPruningDialog(wx.Dialog):
 		self.ses = normalize_ses(ses)
 		self.prompt = str(prompt or "")
 		self.ontology_text = str(ontology_text or "")
+		self.attachments_text = str(attachments_text or "")
 		self.adapter = adapter
 		self.session = (
 			session if session is not None else restore_pruning_session(self.ses, answers)
@@ -4255,6 +5757,10 @@ class SESPruningDialog(wx.Dialog):
 		self._guidance_pending = set()
 		self._stop_event = threading.Event()
 		self._closing = False
+		### the performance of the AI is shown under the question
+		self.llm_run = LLMRun(label=_("Pruning questions"), model=adapter_model_name(adapter))
+		self.llm_run.on_update = self._on_llm_update
+		self._traced_adapter = TracedAdapter(adapter, self.llm_run) if adapter is not None else None
 
 		self._build_ui()
 		self.Bind(wx.EVT_CLOSE, self.on_close_window)
@@ -4416,6 +5922,14 @@ class SESPruningDialog(wx.Dialog):
 			border=5,
 		)
 
+		### the performance of the AI that words the question
+		self.llm_label = WrappedLabel(question_static, label="", colour=wx.Colour(120, 120, 120))
+		question_box.Add(
+			self.llm_label,
+			flag=wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM,
+			border=5,
+		)
+
 		content.Add(question_box, proportion=0, flag=wx.EXPAND)
 
 		main_sizer.Add(
@@ -4488,9 +6002,12 @@ class SESPruningDialog(wx.Dialog):
 
 		if decision is None:
 			self._show_complete()
-			return
+		else:
+			self._show_decision(decision, answered, known)
 
-		self._show_decision(decision, answered, known)
+		### the question and the hint grow when their text is longer than the
+		### previous one: the panel must lay them out again or the sizer keeps
+		### the old height and the second line is clipped
 		self.panel.Layout()
 
 	def _show_complete(self):
@@ -4511,7 +6028,7 @@ class SESPruningDialog(wx.Dialog):
 		self.next_button.Enable(False)
 		self.skip_button.Enable(False)
 		self.finish_button.Enable(True)
-		self.question_panel.Layout()
+		self.panel.Layout()
 
 	def _show_decision(self, decision, answered, known):
 		"""Display ``decision`` and build its answer widgets."""
@@ -4552,7 +6069,7 @@ class SESPruningDialog(wx.Dialog):
 		self.next_button.Enable(True)
 		self.skip_button.Enable(True)
 		self.finish_button.Enable(False)
-		self.question_panel.Layout()
+		self.panel.Layout()
 
 	def _build_answer(self, decision):
 		"""Create the radio buttons or the spin control of ``decision``."""
@@ -4748,8 +6265,9 @@ class SESPruningDialog(wx.Dialog):
 			self.prompt,
 			self.ontology_text,
 			context=self._context_lines(),
+			attachments_text=self.attachments_text,
 		)
-		adapter = self.adapter
+		adapter = self._traced_adapter
 
 		def worker():
 			try:
@@ -4770,6 +6288,18 @@ class SESPruningDialog(wx.Dialog):
 			wx.CallAfter(self._on_guidance, key, guidance)
 
 		threading.Thread(target=worker, daemon=True).start()
+
+	def _on_llm_update(self, snapshot):
+		"""Receive a live snapshot of the AI performance."""
+		wx.CallAfter(self._apply_llm_snapshot, snapshot)
+
+	def _apply_llm_snapshot(self, snapshot):
+		"""Display the performance of the AI that words the question."""
+		if self._closing:
+			return
+
+		self.llm_label.SetLabel(metrics_text(snapshot))
+		self.panel.Layout()
 
 	def _on_guidance(self, key, guidance):
 		"""Store the AI answer and display it when it is still relevant."""
@@ -4792,7 +6322,7 @@ class SESPruningDialog(wx.Dialog):
 		self.hint_text.SetLabel(self._hint_plain)
 		self.hint_text.Wrap(self._wrap_width())
 		self._show_guidance(self._current, guidance)
-		self.question_panel.Layout()
+		self.panel.Layout()
 
 	def _show_guidance(self, decision, guidance):
 		"""Display the state or the recommendation of the AI guidance."""
@@ -4918,6 +6448,218 @@ class SESPruningDialog(wx.Dialog):
 		self.on_cancel(event)
 
 
+class SESGeneratorSettingsDialog(wx.Dialog):
+	"""Configure the optional inputs of the plug-in and its output folder.
+
+	The settings are stored in ``ses_generator.cfg`` next to the plug-in: the
+	ontology and the attached files can be disabled when the models are built
+	from the request alone, and the folder where the generated models are
+	written can be changed. No DEVSimPy file is modified.
+	"""
+
+	def __init__(self, parent, config=None):
+		super().__init__(parent, id=wx.ID_ANY, title=_("SES Generator settings"))
+
+		self.config = dict(DEFAULT_PLUGIN_CONFIG)
+		self.config.update(config or {})
+		self.path = plugin_config_path()
+
+		self._build_ui()
+		self.Fit()
+		self.SetMinSize((560, -1))
+		self.Center()
+
+	### ------------------------------------------------------------------
+	### User interface
+	### ------------------------------------------------------------------
+	def _build_ui(self):
+		"""Create the widgets of the settings dialog."""
+		panel = wx.Panel(self)
+		main_sizer = wx.BoxSizer(wx.VERTICAL)
+
+		header = WrappedLabel(
+			panel,
+			label=_(
+				"Choose what the assistant may use to build the SES, and the "
+				"folder where the generated models are written. The settings "
+				"are stored next to the plug-in: no DEVSimPy file is modified."
+			),
+		)
+		main_sizer.Add(header, flag=wx.ALL | wx.EXPAND, border=10)
+
+		### optional inputs ----------------------------------------------
+		inputs_static = wx.StaticBox(panel, label=_("Optional inputs"))
+		inputs_box = wx.StaticBoxSizer(inputs_static, wx.VERTICAL)
+
+		self.ontology_check = wx.CheckBox(
+			inputs_static,
+			label=_("Allow an ontology file to guide the SES generation"),
+		)
+		self.ontology_check.SetValue(bool(self.config.get("ontology", True)))
+		self.ontology_check.SetToolTip(
+			_(
+				"The ontology describes the entities and the aspects of the "
+				"domain. When it is disabled the request alone drives the "
+				"generation and the ontology row is hidden."
+			)
+		)
+		inputs_box.Add(self.ontology_check, flag=wx.EXPAND | wx.ALL, border=5)
+
+		self.attachments_check = wx.CheckBox(
+			inputs_static,
+			label=_("Allow attached files (PDF, text, images) in the request"),
+		)
+		self.attachments_check.SetValue(bool(self.config.get("attachments", True)))
+		self.attachments_check.SetToolTip(
+			_(
+				"The text of the attached files completes the request. When "
+				"the option is disabled the attachment row is hidden and the "
+				"attached files are not sent to the AI."
+			)
+		)
+		inputs_box.Add(self.attachments_check, flag=wx.EXPAND | wx.ALL, border=5)
+
+		main_sizer.Add(
+			inputs_box,
+			flag=wx.EXPAND | wx.LEFT | wx.RIGHT,
+			border=10,
+		)
+
+		### default output folder ----------------------------------------
+		folder_static = wx.StaticBox(panel, label=_("Default output folder"))
+		folder_box = wx.StaticBoxSizer(folder_static, wx.VERTICAL)
+
+		folder_row = wx.BoxSizer(wx.HORIZONTAL)
+		self.folder_label = wx.StaticText(folder_static, label="", style=wx.ST_ELLIPSIZE_MIDDLE)
+		folder_row.Add(self.folder_label, proportion=1, flag=wx.ALIGN_CENTER_VERTICAL)
+
+		self.folder_button = wx.Button(folder_static, label=_("Change..."), size=(100, 28))
+		self.folder_button.SetToolTip(_("Folder where the generated coupled models are written."))
+		self.folder_button.Bind(wx.EVT_BUTTON, self.on_pick_folder)
+		folder_row.Add(self.folder_button, flag=wx.LEFT | wx.ALIGN_CENTER_VERTICAL, border=8)
+
+		self.clear_folder_button = wx.Button(folder_static, label=_("Clear"), size=(70, 28))
+		self.clear_folder_button.SetToolTip(
+			_("Use the folder of the model diagram when no folder is chosen.")
+		)
+		self.clear_folder_button.Bind(wx.EVT_BUTTON, self.on_clear_folder)
+		folder_row.Add(self.clear_folder_button, flag=wx.LEFT | wx.ALIGN_CENTER_VERTICAL, border=8)
+
+		folder_box.Add(folder_row, flag=wx.EXPAND | wx.ALL, border=5)
+
+		main_sizer.Add(
+			folder_box,
+			flag=wx.EXPAND | wx.LEFT | wx.RIGHT,
+			border=10,
+		)
+
+		### the configuration file is shown so that it can be edited by hand
+		self.path_label = WrappedLabel(
+			panel,
+			label=_("Configuration file: {path}").format(path=self.path),
+			colour=wx.Colour(120, 120, 120),
+		)
+		main_sizer.Add(
+			self.path_label,
+			flag=wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP,
+			border=10,
+		)
+
+		### buttons ------------------------------------------------------
+		button_sizer = wx.BoxSizer(wx.HORIZONTAL)
+		button_sizer.AddStretchSpacer()
+
+		self.save_button = wx.Button(panel, label=_("Save"), size=(100, 32))
+		self.save_button.Bind(wx.EVT_BUTTON, self.on_save)
+		button_sizer.Add(self.save_button, flag=wx.RIGHT, border=8)
+
+		self.cancel_button = wx.Button(panel, wx.ID_CANCEL, _("Cancel"), size=(100, 32))
+		self.cancel_button.Bind(wx.EVT_BUTTON, self.on_cancel)
+		button_sizer.Add(self.cancel_button)
+
+		main_sizer.Add(button_sizer, flag=wx.EXPAND | wx.ALL, border=10)
+
+		panel.SetSizer(main_sizer)
+		self._refresh_folder()
+
+	### ------------------------------------------------------------------
+	### State
+	### ------------------------------------------------------------------
+	def _refresh_folder(self):
+		"""Show the default folder currently configured."""
+		directory = str(self.config.get("output_dir") or "").strip()
+
+		if directory:
+			self.folder_label.SetLabel(_("Folder: {path}").format(path=directory))
+		else:
+			self.folder_label.SetLabel(_("No folder chosen: the model diagram folder is used."))
+
+		self.folder_label.SetToolTip(directory)
+		self.folder_label.GetParent().Layout()
+
+	def get_config(self):
+		"""Return the configuration chosen by the user."""
+		return dict(self.config)
+
+	### ------------------------------------------------------------------
+	### Actions
+	### ------------------------------------------------------------------
+	def on_pick_folder(self, event):
+		"""Choose the default folder of the generated models."""
+		dialog = wx.DirDialog(
+			self,
+			_("Default output folder of the generated models"),
+			defaultPath=str(self.config.get("output_dir") or "") or os.getcwd(),
+			style=wx.DD_DEFAULT_STYLE | wx.DD_DIR_MUST_EXIST,
+		)
+
+		try:
+			if dialog.ShowModal() != wx.ID_OK:
+				return
+
+			directory = dialog.GetPath()
+		finally:
+			dialog.Destroy()
+
+		if directory and os.path.isdir(directory):
+			self.config["output_dir"] = directory
+			self._refresh_folder()
+
+	def on_clear_folder(self, event):
+		"""Forget the default folder."""
+		self.config["output_dir"] = ""
+		self._refresh_folder()
+
+	def on_save(self, event):
+		"""Write the configuration file and close the dialog."""
+		config = {
+			"ontology": bool(self.ontology_check.GetValue()),
+			"attachments": bool(self.attachments_check.GetValue()),
+			"output_dir": str(self.config.get("output_dir") or "").strip(),
+		}
+
+		try:
+			save_plugin_config(config)
+		except OSError as error:
+			wx.MessageBox(
+				_("The settings could not be written to '{path}': {error}").format(
+					path=self.path,
+					error=error,
+				),
+				_("SES Generator"),
+				wx.OK | wx.ICON_ERROR,
+				self,
+			)
+			return
+
+		self.config = config
+		self.EndModal(wx.ID_OK)
+
+	def on_cancel(self, event):
+		"""Close the dialog without saving."""
+		self.EndModal(wx.ID_CANCEL)
+
+
 class SESAssistantDialog(wx.Dialog):
 	"""Generate an SES and a coupled model from a prompt and an optional ontology."""
 
@@ -4945,10 +6687,19 @@ class SESAssistantDialog(wx.Dialog):
 		self._pruning_answers = None
 		self.ontology_path = ""
 		self.ontology_text = ""
+		### the attached files are optional extra context
+		self.attachments = []
+		### the Experimental Frame is integrated into the SES on demand
+		self.experimental_frame = False
 		self._busy = False
 		self._closing = False
 		self._stop_event = threading.Event()
 		self._thread = None
+		### the performance metrics and the trace of the AI requests
+		self.llm_run = None
+		self._status_message = ""
+		### configuration of the plug-in (optional inputs and default folder)
+		self.settings = plugin_config()
 		### folder where the archive and the atomic models are written
 		archive_dir = os.path.dirname(self._archive())
 
@@ -5063,6 +6814,21 @@ class SESAssistantDialog(wx.Dialog):
 			border=8,
 		)
 
+		### the optional inputs and the default folder are configurable
+		self.settings_button = wx.Button(panel, label=_("Settings..."), size=(110, 28))
+		self.settings_button.SetToolTip(
+			_(
+				"Choose whether an ontology and attached files may complete the "
+				"request, and the default output folder of the generated models."
+			)
+		)
+		self.settings_button.Bind(wx.EVT_BUTTON, self.on_edit_settings)
+		output_row.Add(
+			self.settings_button,
+			flag=wx.LEFT | wx.ALIGN_CENTER_VERTICAL,
+			border=8,
+		)
+
 		main_sizer.Add(
 			output_row,
 			flag=wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM,
@@ -5128,7 +6894,8 @@ class SESAssistantDialog(wx.Dialog):
 			flag=wx.ALIGN_CENTER_VERTICAL,
 		)
 
-		request_box.Add(
+		self.ontology_row = ontology_row
+		self.ontology_item = request_box.Add(
 			ontology_row,
 			flag=wx.EXPAND | wx.LEFT | wx.RIGHT,
 			border=5,
@@ -5140,9 +6907,72 @@ class SESAssistantDialog(wx.Dialog):
 			size=(-1, 60),
 			style=wx.TE_MULTILINE | wx.TE_READONLY,
 		)
-		request_box.Add(
+		self.ontology_preview_item = request_box.Add(
 			self.ontology_preview,
 			flag=wx.EXPAND | wx.ALL,
+			border=5,
+		)
+		### attached files are optional extra context, like the ontology
+		attachments_row = wx.BoxSizer(wx.HORIZONTAL)
+		self.attachments_button = wx.Button(
+			request_static, label=_("Attach files..."), size=(140, 28)
+		)
+		self.attachments_button.SetToolTip(
+			_(
+				"Optional: add PDF, text or image files whose content completes "
+				"the request (images are read with an OCR)."
+			)
+		)
+		self.attachments_button.Bind(wx.EVT_BUTTON, self.on_add_attachments)
+		attachments_row.Add(
+			self.attachments_button,
+			flag=wx.RIGHT | wx.ALIGN_CENTER_VERTICAL,
+			border=8,
+		)
+
+		self.attachments_clear_button = wx.Button(request_static, label=_("Clear"), size=(70, 28))
+		self.attachments_clear_button.SetToolTip(_("Remove the attached files."))
+		self.attachments_clear_button.Bind(wx.EVT_BUTTON, self.on_clear_attachments)
+		self.attachments_clear_button.Enable(False)
+		attachments_row.Add(
+			self.attachments_clear_button,
+			flag=wx.RIGHT | wx.ALIGN_CENTER_VERTICAL,
+			border=8,
+		)
+
+		self.attachments_label = WrappedLabel(
+			request_static, label=_("No attached file (optional).")
+		)
+		attachments_row.Add(
+			self.attachments_label,
+			proportion=1,
+			flag=wx.ALIGN_CENTER_VERTICAL,
+		)
+
+		self.attachments_row = attachments_row
+		self.attachments_item = request_box.Add(
+			attachments_row,
+			flag=wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM,
+			border=5,
+		)
+
+		### the Experimental Frame is optional and is part of the model
+		self.experimental_frame_check = wx.CheckBox(
+			request_static,
+			label=_("Include the Experimental Frame (Generator, Acceptor, Transducer)"),
+		)
+		self.experimental_frame_check.SetValue(False)
+		self.experimental_frame_check.SetToolTip(
+			_(
+				"The system under study is decomposed with its Experimental Frame: "
+				"a Generator produces the stimuli, an Acceptor collects the outputs "
+				"and a Transducer measures them."
+			)
+		)
+		self.experimental_frame_check.Bind(wx.EVT_CHECKBOX, self.on_toggle_experimental_frame)
+		request_box.Add(
+			self.experimental_frame_check,
+			flag=wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM,
 			border=5,
 		)
 
@@ -5536,6 +7366,57 @@ class SESAssistantDialog(wx.Dialog):
 		steps_sizer.Add(steps_footer, flag=wx.EXPAND | wx.ALL, border=6)
 		steps_page.SetSizer(steps_sizer)
 
+		### AI performance and trace --------------------------------------
+		llm_page = wx.Panel(self.notebook)
+
+		self.llm_header = WrappedLabel(
+			llm_page,
+			label=_(
+				"No AI request has run yet: the duration, the token rate, the "
+				"context size and the streamed answer of every request are "
+				"shown here while the AI generates the model."
+			),
+			colour=wx.Colour(100, 100, 100),
+		)
+
+		self.llm_trace = wx.TextCtrl(
+			llm_page,
+			value="",
+			style=(
+				wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_DONTWRAP | wx.HSCROLL | wx.BORDER_SIMPLE
+			),
+		)
+		self.llm_trace.SetFont(
+			wx.Font(
+				9,
+				wx.FONTFAMILY_TELETYPE,
+				wx.FONTSTYLE_NORMAL,
+				wx.FONTWEIGHT_NORMAL,
+			)
+		)
+
+		llm_footer = WrappedLabel(
+			llm_page,
+			label=_(
+				"The token counts are estimated from the text (about "
+				"{characters} characters per token): the providers do not all "
+				"report their own usage. The trace is the text streamed by the "
+				"AI, reasoning included when the model exposes it."
+			).format(characters=TOKEN_CHARACTERS),
+			colour=wx.Colour(100, 100, 100),
+		)
+
+		llm_sizer = wx.BoxSizer(wx.VERTICAL)
+		llm_sizer.Add(self.llm_header, flag=wx.EXPAND | wx.ALL, border=6)
+		llm_sizer.Add(
+			self.llm_trace,
+			proportion=1,
+			flag=wx.EXPAND | wx.LEFT | wx.RIGHT,
+			border=6,
+		)
+		llm_sizer.Add(llm_footer, flag=wx.EXPAND | wx.ALL, border=6)
+		llm_page.SetSizer(llm_sizer)
+
 		### the pages are compared by object in on_page_changed
 		self.json_page = json_page
 		self.tree_page = tree_page
@@ -5543,6 +7424,7 @@ class SESAssistantDialog(wx.Dialog):
 		self.structure_page = structure_page
 		self.preview_page = preview_page
 		self.steps_page = steps_page
+		self.llm_page = llm_page
 
 		self.notebook.AddPage(json_page, _("SES (JSON)"))
 		self.notebook.AddPage(tree_page, _("SES tree"))
@@ -5550,6 +7432,7 @@ class SESAssistantDialog(wx.Dialog):
 		self.notebook.AddPage(structure_page, _("Coupled structure"))
 		self.notebook.AddPage(preview_page, _("Graphical view"))
 		self.notebook.AddPage(steps_page, _("Generation steps"))
+		self.notebook.AddPage(llm_page, _("LLM performance"))
 		self.notebook.Bind(wx.EVT_NOTEBOOK_PAGE_CHANGED, self.on_page_changed)
 
 		ses_box.Add(
@@ -5583,6 +7466,9 @@ class SESAssistantDialog(wx.Dialog):
 
 		panel.SetSizer(main_sizer)
 		panel.Layout()
+
+		### the optional inputs follow the configuration of the plug-in
+		self._apply_settings()
 
 		### the empty graphical view explains what to do
 		self._refresh_preview()
@@ -5670,6 +7556,44 @@ class SESAssistantDialog(wx.Dialog):
 		_apply_pending_directory(self.block, self.output_dir, self._model_name())
 		self._refresh_output_label()
 
+	def _apply_settings(self):
+		"""Show the optional inputs allowed by the configuration of the plug-in."""
+		ontology = bool(self.settings.get("ontology", True))
+		attachments = bool(self.settings.get("attachments", True))
+
+		### the sizer items are hidden as a whole: a hidden window would keep
+		### the border of its row
+		self.ontology_item.Show(ontology)
+		self.ontology_preview_item.Show(ontology)
+		self.attachments_item.Show(attachments)
+		self.panel.Layout()
+
+	def on_edit_settings(self, event):
+		"""Configure the optional inputs and the default output folder."""
+		if self._busy:
+			return
+
+		dialog = SESGeneratorSettingsDialog(self, self.settings)
+
+		try:
+			if dialog.ShowModal() != wx.ID_OK:
+				return
+
+			settings = dialog.get_config()
+		finally:
+			dialog.Destroy()
+
+		self.settings = settings
+		self._apply_settings()
+
+		### the new default folder applies to a model that has no location yet
+		if self._can_choose_output and settings.get("output_dir"):
+			self._set_output_dir(settings["output_dir"])
+		else:
+			self._refresh_output_label()
+
+		self._set_status(_("Settings saved in {path}.").format(path=plugin_config_path()))
+
 	def _restore_payload(self):
 		"""Restore the SES previously stored in the model archive."""
 		payload = read_ses(self._archive())
@@ -5681,6 +7605,12 @@ class SESAssistantDialog(wx.Dialog):
 		attach_ses_payload(self.block, payload)
 		self.prompt_input.SetValue(str(payload.get("prompt") or ""))
 
+		### the Experimental Frame is restored with the SES it belongs to
+		self.experimental_frame = bool(payload.get("experimental_frame"))
+
+		if hasattr(self, "experimental_frame_check"):
+			self.experimental_frame_check.SetValue(self.experimental_frame)
+
 		ontology = payload.get("ontology")
 
 		if isinstance(ontology, dict):
@@ -5690,6 +7620,9 @@ class SESAssistantDialog(wx.Dialog):
 			if self.ontology_text:
 				self.ontology_preview.SetValue(_head(self.ontology_text))
 				self._refresh_ontology_label()
+
+		### the attached files are restored with the request they complete
+		self._set_attachments(payload.get("attachments") or [])
 
 		ses = payload.get("ses")
 
@@ -5751,6 +7684,8 @@ class SESAssistantDialog(wx.Dialog):
 				self._pruning_answers if self._current_pes(self.ses) is not None else None
 			),
 			output_dir=self.output_dir,
+			experimental_frame=self.experimental_frame,
+			attachments=self.attachments,
 		)
 
 		if not write_ses(archive, payload):
@@ -5901,12 +7836,89 @@ class SESAssistantDialog(wx.Dialog):
 			self.notebook.SetSelection(index)
 
 	### ------------------------------------------------------------------
+	### AI performance metrics
+	### ------------------------------------------------------------------
+	def _start_llm_run(self, label, adapter=None):
+		"""Start the measurement of the AI requests of a new run."""
+		adapter = self.adapter if adapter is None else adapter
+		self.llm_run = LLMRun(label=label, model=adapter_model_name(adapter))
+		self.llm_run.on_update = self._on_llm_update
+		self.llm_header.SetLabel(_("Waiting for the first token..."))
+		self.llm_trace.SetValue("")
+		return self.llm_run
+
+	def _traced_adapter(self, adapter):
+		"""Return ``adapter`` wrapped to measure its requests, or itself."""
+		if adapter is None or self.llm_run is None:
+			return adapter
+
+		return TracedAdapter(adapter, self.llm_run)
+
+	def _llm_summary_suffix(self):
+		"""Return the metrics of the run, ready to complete a log detail."""
+		if self.llm_run is None or not self.llm_run.snapshot()["requests"]:
+			return ""
+
+		return " · " + self.llm_run.summary()
+
+	def _on_llm_update(self, snapshot):
+		"""Receive a live snapshot from the worker thread."""
+		wx.CallAfter(self._apply_llm_snapshot, snapshot)
+
+	def _apply_llm_snapshot(self, snapshot):
+		"""Display a snapshot of the AI performance on the GUI thread."""
+		if self._closing:
+			return
+
+		self.llm_header.SetLabel(metrics_text(snapshot))
+		self.llm_header.GetParent().Layout()
+		self._append_llm_trace(snapshot.get("trace") or "")
+		self._refresh_status()
+
+	def _append_llm_trace(self, text):
+		"""Append the new part of the trace to the read-only view."""
+		if not text:
+			return
+
+		shown = self.llm_trace.GetValue()
+
+		if text.startswith(shown):
+			self.llm_trace.AppendText(text[len(shown) :])
+		else:
+			self.llm_trace.SetValue(text)
+
+		self.llm_trace.ShowPosition(self.llm_trace.GetLastPosition())
+
+	def _refresh_status(self):
+		"""Show the live metrics next to the status message."""
+		message = self._status_message
+		run = self.llm_run
+
+		if self._busy and run is not None:
+			snapshot = run.snapshot()
+
+			if snapshot["characters"]:
+				live = _("{rate:.1f} tok/s · {tokens:.0f} token(s) · {elapsed}").format(
+					rate=snapshot["rate"],
+					tokens=snapshot["tokens"],
+					elapsed=format_duration(snapshot["elapsed"]),
+				)
+				message = f"{message}  ·  {live}" if message else live
+			elif snapshot["running"]:
+				### the first token has not arrived: never show a zero rate
+				live = _("waiting for the first token...")
+				message = f"{message}  ·  {live}" if message else live
+
+		self.status_label.SetLabel(message or "")
+		self.panel.Layout()
+
+	### ------------------------------------------------------------------
 	### Status and busy state
 	### ------------------------------------------------------------------
 	def _set_status(self, message):
 		"""Update the status text of the toolbar."""
-		self.status_label.SetLabel(message or "")
-		self.panel.Layout()
+		self._status_message = message or ""
+		self._refresh_status()
 
 	def _set_busy(self, busy, message=""):
 		"""Enable/disable the controls while a generation runs."""
@@ -5916,8 +7928,12 @@ class SESAssistantDialog(wx.Dialog):
 		self.build_button.Enable(not busy)
 		self.ontology_button.Enable(not busy)
 		self.ontology_clear_button.Enable(not busy and bool(self.ontology_text.strip()))
+		self.attachments_button.Enable(not busy)
+		self.attachments_clear_button.Enable(not busy and bool(self.attachments))
 		self.atomic_check.Enable(not busy)
+		self.experimental_frame_check.Enable(not busy)
 		self.output_button.Enable(not busy and self._can_choose_output)
+		self.settings_button.Enable(not busy)
 		self.stop_button.Enable(busy)
 
 		if getattr(self, "model_selector", None) is not None:
@@ -6013,6 +8029,222 @@ class SESAssistantDialog(wx.Dialog):
 		self._set_status(_("Ontology removed: the SES will be generated from the request."))
 
 	### ------------------------------------------------------------------
+	### Attached files
+	### ------------------------------------------------------------------
+	def _refresh_attachments_label(self):
+		"""Update the attachment label and the clear button."""
+		names = [
+			os.path.basename(str(attachment.get("path") or "")) or _("attachment")
+			for attachment in self.attachments
+		]
+		characters = sum(len(str(attachment.get("text") or "")) for attachment in self.attachments)
+
+		if not names:
+			self.attachments_label.SetLabel(_("No attached file (optional)."))
+			self.attachments_label.SetToolTip("")
+		else:
+			### the row stays on one line: the full list is in the tooltip
+			shown = names[:ATTACHMENT_LABEL_NAMES]
+			hidden = len(names) - len(shown)
+			self.attachments_label.SetLabel(
+				_("{count} attached file(s): {names} ({characters} character(s) extracted)").format(
+					count=len(names),
+					names=", ".join(shown)
+					+ (_(" (+{count})").format(count=hidden) if hidden > 0 else ""),
+					characters=characters,
+				)
+			)
+			self.attachments_label.SetToolTip("\n".join(names))
+
+		self.attachments_clear_button.Enable(bool(names))
+		self.attachments_label.GetParent().Layout()
+		self.panel.Layout()
+
+	def _set_attachments(self, attachments):
+		"""Replace the attached files and refresh their label."""
+		self.attachments = [
+			{
+				"path": str(attachment.get("path") or ""),
+				"text": str(attachment.get("text") or ""),
+			}
+			for attachment in attachments or []
+			if isinstance(attachment, dict)
+		]
+		self._refresh_attachments_label()
+
+	def attachments_text(self):
+		"""Return the attachment block sent to the AI (empty when none)."""
+		return attachments_prompt_text(self.attachments)
+
+	def ontology_prompt_text(self):
+		"""Return the ontology sent to the AI (empty when the option is off)."""
+		if not self.settings.get("ontology", True):
+			return ""
+
+		return self.ontology_text.strip()
+
+	def attachments_prompt_text(self):
+		"""Return the attached files sent to the AI (empty when the option is off)."""
+		if not self.settings.get("attachments", True):
+			return ""
+
+		return attachments_prompt_text(self.attachments)
+
+	def on_add_attachments(self, event):
+		"""Ask the user for files whose text completes the request."""
+		if self._busy:
+			return
+
+		style = wx.FD_OPEN | wx.FD_FILE_MUST_EXIST
+
+		### several files can be chosen at once
+		if hasattr(wx, "FD_MULTIPLE"):
+			style |= wx.FD_MULTIPLE
+
+		dialog = wx.FileDialog(
+			self,
+			_("Attach files"),
+			wildcard=attachment_wildcard(),
+			style=style,
+		)
+
+		try:
+			if dialog.ShowModal() != wx.ID_OK:
+				return
+
+			paths = list(dialog.GetPaths() or [])
+		finally:
+			dialog.Destroy()
+
+		if paths:
+			self._add_attachments(paths)
+
+	def _add_attachments(self, paths):
+		"""Extract the text of ``paths`` and add it to the attached files.
+
+		A file that cannot be read is reported and skipped: the other files
+		and the request stay usable.
+		"""
+		loaded = []
+		failures = []
+
+		for path in paths:
+			try:
+				text = extract_attachment_text(path)
+			except SESError as error:
+				failures.append(str(error))
+				continue
+			except Exception as error:
+				failures.append(
+					_("The file '{name}' cannot be read: {reason}").format(
+						name=os.path.basename(str(path)),
+						reason=" ".join(str(error).split())[:200],
+					)
+				)
+				continue
+
+			if not text.strip():
+				failures.append(
+					_("No text could be extracted from '{name}'.").format(
+						name=os.path.basename(str(path))
+					)
+				)
+				continue
+
+			loaded.append({"path": str(path), "text": text})
+
+		if loaded:
+			### attaching the same file twice keeps a single entry
+			known = {str(attachment.get("path") or "") for attachment in self.attachments}
+			self.attachments += [
+				attachment for attachment in loaded if attachment["path"] not in known
+			]
+			self._refresh_attachments_label()
+			self._set_status(
+				_("Attached file(s): {names}.").format(
+					names=", ".join(os.path.basename(attachment["path"]) for attachment in loaded)
+				)
+			)
+			### the request is kept with the model, attachments included
+			self._store_payload()
+
+		if failures:
+			wx.MessageBox(
+				"\n".join(failures),
+				_("Attached files"),
+				wx.OK | (wx.ICON_INFORMATION if loaded else wx.ICON_WARNING),
+				self,
+			)
+
+	def on_clear_attachments(self, event):
+		"""Forget the attached files: the SES is generated from the request only."""
+		self._set_attachments([])
+		self._set_status(_("Attached files removed: the SES will be generated from the request."))
+		self._store_payload()
+
+	### ------------------------------------------------------------------
+	### Experimental Frame
+	### ------------------------------------------------------------------
+	def on_toggle_experimental_frame(self, event):
+		"""Add or remove the Experimental Frame of the SES already displayed.
+
+		The integration is deterministic, so the frame is added or removed
+		without asking the AI again: the displayed SES is updated at once and
+		the PES pruned from the previous SES is forgotten.
+		"""
+		self.experimental_frame = bool(self.experimental_frame_check.GetValue())
+
+		if self._busy:
+			return
+
+		from CoupledStructure import parse_json_object
+
+		text = self.ses_text.GetValue().strip()
+
+		if not text:
+			self._set_status(
+				_("The Experimental Frame is included: it is added when the SES is generated.")
+				if self.experimental_frame
+				else _("The Experimental Frame is excluded from the SES.")
+			)
+			return
+
+		try:
+			ses = parse_json_object(text)
+			ses = (
+				ensure_experimental_frame(ses)
+				if self.experimental_frame
+				else strip_experimental_frame(ses)
+			)
+		except Exception as error:
+			### the JSON tab may be half edited: the next generation applies it
+			self._set_status(
+				_("The Experimental Frame is applied at the next generation: {reason}").format(
+					reason=" ".join(str(error).split())[:160]
+				)
+			)
+			return
+
+		self.ses = ses
+		self.ses_text.SetValue(json.dumps(ses, indent=2, ensure_ascii=False))
+		self._refresh_tree(ses)
+		### the submodels of the PES changed with the SES
+		self.structure = None
+		self.structure_text.SetValue("")
+		self._clear_pes()
+		self._refresh_preview()
+
+		stats = ses_statistics(ses)
+		self._set_status(
+			_("Experimental Frame {state}: the SES now declares {entities} entity(ies).").format(
+				state=_("included") if self.experimental_frame else _("removed"),
+				entities=stats["entities"],
+			)
+		)
+
+		self._store_payload()
+
+	### ------------------------------------------------------------------
 	### SES generation
 	### ------------------------------------------------------------------
 	def on_generate_ses(self, event):
@@ -6043,16 +8275,32 @@ class SESAssistantDialog(wx.Dialog):
 			return
 
 		### the ontology is optional: an empty text makes the AI rely on the
-		### request only (see ses_user_prompt)
-		ontology_text = self.ontology_text.strip()
+		### request only (see ses_user_prompt); the plug-in settings can forbid
+		### it altogether
+		ontology_text = self.ontology_prompt_text()
+		### the attached files complete the request; they are optional as well
+		attachments_text = self.attachments_prompt_text()
+		### the check box is the source of truth of the frame choice
+		self.experimental_frame = bool(self.experimental_frame_check.GetValue())
 		### a new model has no name yet: the AI chooses it from the SES
 		model_name = None if self.create else self._model_name()
 		self._stop_event.clear()
+
+		### the performance of the AI and the trace of the request
+		self._start_llm_run(_("SES generation"), adapter)
+		traced = self._traced_adapter(adapter)
 
 		### the log of a new run starts with the SES
 		self._start_generation_log(SES_STEPS)
 		detail = _("{prompt}").format(prompt=prompt)
 		detail += _(" (with an ontology)") if ontology_text else _(" (without ontology)")
+
+		if self.attachments:
+			detail += _(" ({count} attached file(s))").format(count=len(self.attachments))
+
+		if self.experimental_frame:
+			detail += _(" (with the Experimental Frame)")
+
 		self._apply_log_step("ses", STEP_RUNNING, detail)
 		self._select_steps_page()
 		self._set_busy(True, _("Generating the SES..."))
@@ -6060,10 +8308,12 @@ class SESAssistantDialog(wx.Dialog):
 		def worker():
 			try:
 				ses = generate_ses(
-					adapter,
+					traced,
 					prompt,
 					ontology_text,
 					model_name=model_name,
+					experimental_frame=self.experimental_frame,
+					attachments_text=attachments_text,
 					stop_event=self._stop_event,
 				)
 			except Exception as error:
@@ -6114,7 +8364,8 @@ class SESAssistantDialog(wx.Dialog):
 				aspects=stats["aspects"],
 				multi=stats["multi_aspects"],
 				spec=stats["specializations"],
-			),
+			)
+			+ self._llm_summary_suffix(),
 		)
 
 		### show the tree, which is the graphical view of the SES
@@ -6276,9 +8527,10 @@ class SESAssistantDialog(wx.Dialog):
 			self,
 			ses,
 			prompt=self.prompt_input.GetValue().strip(),
-			ontology_text=self.ontology_text,
+			ontology_text=self.ontology_prompt_text(),
 			adapter=adapter,
 			answers=answers,
+			attachments_text=self.attachments_prompt_text(),
 		)
 
 		try:
@@ -6400,6 +8652,8 @@ class SESAssistantDialog(wx.Dialog):
 			ses.get("description") or ses.get("name") or ""
 		)
 		generate_atomic_code = self.atomic_check.GetValue()
+		### the attached files complete the request of the coupled model too
+		attachments_text = self.attachments_prompt_text()
 		### a new model has no name and no ports yet: the AI decides them
 		model_name = None if self.create else self._model_name()
 		inputs = None if self.create else int(getattr(self.block, "input", 0) or 0)
@@ -6407,6 +8661,10 @@ class SESAssistantDialog(wx.Dialog):
 
 		self.ses = ses
 		self._stop_event.clear()
+
+		### the performance of the AI and the trace of the requests
+		self._start_llm_run(_("Coupled model generation"), adapter)
+		traced = self._traced_adapter(adapter)
 
 		### the steps of the coupled model generation are appended to the log
 		steps = generation_steps(pes=pes, generate_atomic_code=generate_atomic_code)
@@ -6439,7 +8697,7 @@ class SESAssistantDialog(wx.Dialog):
 
 				if pes is not None:
 					structure = generate_coupled_structure_from_pes(
-						adapter,
+						traced,
 						prompt,
 						pes,
 						catalog=catalog,
@@ -6447,11 +8705,12 @@ class SESAssistantDialog(wx.Dialog):
 						inputs=inputs,
 						outputs=outputs,
 						generate_atomic_code=generate_atomic_code,
+						attachments_text=attachments_text,
 						stop_event=self._stop_event,
 					)
 				else:
 					structure = generate_coupled_structure(
-						adapter,
+						traced,
 						prompt,
 						ses,
 						catalog=catalog,
@@ -6459,6 +8718,7 @@ class SESAssistantDialog(wx.Dialog):
 						inputs=inputs,
 						outputs=outputs,
 						generate_atomic_code=generate_atomic_code,
+						attachments_text=attachments_text,
 						stop_event=self._stop_event,
 					)
 
@@ -6489,7 +8749,7 @@ class SESAssistantDialog(wx.Dialog):
 					self._log_step("code", STEP_RUNNING)
 					generate_missing_submodel_code(
 						structure,
-						adapter,
+						traced,
 						stop_event=self._stop_event,
 						progress=progress,
 						errors=errors,
@@ -6582,7 +8842,8 @@ class SESAssistantDialog(wx.Dialog):
 			_("{submodels} submodel(s), {connections} connection(s) created.").format(
 				submodels=submodels,
 				connections=connections,
-			),
+			)
+			+ self._llm_summary_suffix(),
 		)
 
 		self._refresh_output_label()
@@ -6807,6 +9068,11 @@ class SESAssistantDialog(wx.Dialog):
 				"plain text). Its extracted text is sent with the request and "
 				"drives the entity names. Without an ontology the AI derives "
 				"them from the request alone; 'Clear' removes it.\n\n"
+				"2b. Optionally attach PDF, text or image files ('Attach "
+				"files...'): their extracted text (OCR for images) is sent as "
+				"extra context for the SES and for the coupled model, so the "
+				"model can follow a specification or a report. 'Clear' removes "
+				"them; a file that cannot be read is reported and skipped.\n\n"
 				"3. Click 'Generate SES': the AI returns a System Entity "
 				"Structure that follows the SES toolbox of the CEA (Wismar "
 				"University of Applied Sciences): entity nodes (the real "
@@ -6838,10 +9104,25 @@ class SESAssistantDialog(wx.Dialog):
 				"follows the whole process (catalog, AI structure, atomic model "
 				"code, merge with the PES, construction, storage) and the "
 				"'Graphical view' tab draws the resulting coupled model.\n\n"
+				"6b. The 'LLM performance' tab shows the AI requests of the "
+				"run while they happen: the model, the token rate, the number "
+				"of streamed tokens, the context size and the elapsed time, "
+				"plus the trace of the text streamed by the AI (reasoning "
+				"included when the model exposes it). The rate is recalled in "
+				"the status bar and in the generation steps. The token counts "
+				"are estimated from the text when the provider does not report "
+				"its own usage.\n\n"
 				"7. The output folder, shown above the tabs, is the folder "
 				"where the archive of a new coupled model and its atomic "
 				"models are written. 'Change...' selects another one; it is "
 				"remembered for the next model.\n\n"
+				"7b. 'Settings...' configures the plug-in: the ontology and "
+				"the attached files can be disabled when the SES is built from "
+				"the request alone (their rows are then hidden and their "
+				"content is not sent to the AI), and the default output folder "
+				"can be changed. The settings are stored in 'ses_generator.cfg' "
+				"next to the plug-in, so no DEVSimPy file is modified; the "
+				"file is plain text and can be edited by hand.\n\n"
 				"8. Save the model to keep the generated diagram. The SES, the "
 				"PES, the pruning answers and the output folder are stored in "
 				"the model archive (ses.json). The SES is restored when the "
@@ -7352,11 +9633,20 @@ def Config(parent):
 			"- generate a System Entity Structure (SES toolbox elements: "
 			"entity, aspect Dec, multiple-aspect MultiAspect, specialization "
 			"Spec) from a prompt and an optional ontology;\n"
+			"- attach PDF, text or image files whose extracted text completes "
+			"the request and the generation of the coupled model;\n"
 			"- prune it into a coupled DEVS model with the AI assistant;\n"
 			"- follow the steps of the generation and display the resulting "
 			"coupled model in a graphical view;\n"
+			"- follow the AI performance while it answers (token rate, "
+			"context size, elapsed time) and read the trace of the streamed "
+			"text in the 'LLM performance' tab;\n"
 			"- choose the folder where the archive of a new coupled model and "
 			"its atomic models are written;\n"
+			"- enable or disable the ontology and the attached files, and set "
+			"the default output folder, in the plug-in settings (stored in "
+			"'ses_generator.cfg' next to the plug-in, no DEVSimPy file is "
+			"modified);\n"
 			"- fill an existing coupled model block, or create a new one in "
 			"the diagram;\n"
 			"- choose the AI model in the SES assistant and in the coupled-model "
@@ -7366,7 +9656,9 @@ def Config(parent):
 			"every save.\n\n"
 			"The ontology is optional: it can be an OWL/RDF/XML, JSON, "
 			"Turtle or plain text file, and the request alone is enough "
-			"without one."
+			"without one. PDF, text and image attachments are optional too "
+			"(PDF files need 'pypdf', images need 'pillow' and 'pytesseract'). "
+			"Both can be disabled in the plug-in settings."
 		),
 		_("SES Generator"),
 		wx.OK | wx.ICON_INFORMATION,
@@ -8523,17 +10815,84 @@ def _self_test():
 		assert pending.model_path == os.path.join(directory, "CoupledModel.cmd")
 
 		### the chosen folder is remembered by the assistant
-		global _last_output_dir
+		global _last_output_dir, _plugin_config
 		previous_dir = _last_output_dir
 
+		### the configuration of the plug-in is a file next to this module
+		previous_env = os.environ.get("SES_GENERATOR_CONFIG")
+		previous_config = _plugin_config
+		config_path = os.path.join(directory, "ses_generator.cfg")
+		os.environ["SES_GENERATOR_CONFIG"] = config_path
+
 		try:
+			assert plugin_config_path() == config_path
+			reload_plugin_config()
+
+			### no file yet: the optional inputs are allowed
+			missing = load_plugin_config(os.path.join(directory, "missing.cfg"))
+
+			assert missing == DEFAULT_PLUGIN_CONFIG
+			assert plugin_config()["ontology"] is True
+			assert plugin_config()["attachments"] is True
+			assert plugin_config()["output_dir"] == ""
+
+			assert (
+				save_plugin_config(
+					{"ontology": False, "attachments": False, "output_dir": directory}
+				)
+				== config_path
+			)
+			assert os.path.isfile(config_path)
+			assert load_plugin_config() == {
+				"ontology": False,
+				"attachments": False,
+				"output_dir": directory,
+			}
+			assert plugin_config()["ontology"] is False
+
+			### the file is plain text and can be edited by hand
+			with open(config_path, encoding="utf-8") as stream:
+				text = stream.read()
+
+			assert "ontology = no" in text
+			assert "attachments = no" in text
+
+			with open(config_path, "w", encoding="utf-8") as stream:
+				stream.write(
+					"# hand written settings\n"
+					"ontology = YES\n"
+					"attachments: off\n"
+					"unknown = 1\n"
+					"output_dir = C:\\models\\#1\n"
+				)
+
+			edited = load_plugin_config()
+
+			assert edited["ontology"] is True
+			### a line without '=' is ignored: the default is kept
+			assert edited["attachments"] is True
+			assert edited["output_dir"] == "C:\\models\\#1"
+
+			### the chosen folder is stored in the plug-in configuration
+			reload_plugin_config()
 			assert _remember_output_dir(directory) == directory
+			assert load_plugin_config()["output_dir"] == directory
+
+			_last_output_dir = ""
 			assert _restore_output_dir() == directory
 			### an empty or missing folder keeps the previous one
 			assert _remember_output_dir("") == directory
 			assert _remember_output_dir(os.path.join(directory, "missing")) == directory
 		finally:
 			_last_output_dir = previous_dir
+			_plugin_config = previous_config
+
+			if previous_env is None:
+				os.environ.pop("SES_GENERATOR_CONFIG", None)
+			else:
+				os.environ["SES_GENERATOR_CONFIG"] = previous_env
+
+			reload_plugin_config()
 
 	### Code-less behavior submodels ----------------------------------
 	structure = {
@@ -8821,6 +11180,634 @@ def _self_test():
 		assert ai_dialog._ses_on_model_changed is _ses_on_model_changed
 	else:
 		print("AI prompter dialog not importable: model chooser hook not tested")
+
+	### ------------------------------------------------------------------
+	### Experimental Frame
+	### ------------------------------------------------------------------
+	### the SES of a system under study, without a frame
+	sus_ses = normalize_ses(
+		{
+			"name": "AssemblyLine",
+			"description": "A line of stations.",
+			"aspects": [
+				{
+					"name": "stations",
+					"entities": [
+						{"name": "Robot", "description": "Welds a part."},
+						{"name": "Conveyor", "description": "Moves a part."},
+					],
+				}
+			],
+		}
+	)
+
+	assert not experimental_frame_present(sus_ses)
+
+	### the frame is integrated deterministically: the root keeps its name and
+	### the system under study becomes a part of the family
+	framed = ensure_experimental_frame(sus_ses)
+
+	assert framed["name"] == "AssemblyLine"
+	assert experimental_frame_present(framed)
+	assert len(framed["aspects"]) == 1
+	assert framed["aspects"][0]["name"] == SES_STRUCTURE_ASPECT
+
+	parts = {entity["name"]: entity for entity in framed["aspects"][0]["entities"]}
+
+	assert set(parts) == {"SystemUnderStudy", "ExperimentalFrame"}
+	assert parts["SystemUnderStudy"]["name"] == SYSTEM_UNDER_STUDY_ENTITY
+	assert [entity["name"] for entity in parts["SystemUnderStudy"]["aspects"][0]["entities"]] == [
+		"Robot",
+		"Conveyor",
+	]
+
+	frame = parts["ExperimentalFrame"]
+
+	assert len(frame["aspects"]) == 1
+	assert [entity["name"] for entity in frame["aspects"][0]["entities"]] == [
+		"Generator",
+		"Acceptor",
+		"Transducer",
+	]
+	assert all(entity["description"] for entity in frame["aspects"][0]["entities"])
+
+	### the frame adds no decision, even when the system under study has one
+	with_choice = normalize_ses(
+		{
+			"name": "Line",
+			"aspects": [{"name": "parts", "entities": [{"name": "Robot"}, {"name": "Shelf"}]}],
+			"specializations": [
+				{"name": "kind", "entities": [{"name": "Manual"}, {"name": "Automatic"}]}
+			],
+		}
+	)
+
+	choice_decisions = PruningSession(with_choice).decisions()
+	framed_choice_decisions = PruningSession(ensure_experimental_frame(with_choice)).decisions()
+
+	assert len(choice_decisions) == 1
+	assert len(framed_choice_decisions) == len(choice_decisions)
+	assert EXPERIMENTAL_FRAME_ENTITY not in framed_choice_decisions[0]["trail"]
+
+	### its three components become atomic submodels of the coupled model
+	framed_session = PruningSession(framed)
+	framed_decision = framed_session.next_decision()
+
+	if framed_decision is not None:
+		framed_session.answer(
+			framed_decision["key"], framed_session.default_answer(framed_decision)
+		)
+
+	framed_submodels = {entry["label"] for entry in pes_submodels(framed_session.pes())}
+
+	assert {"Generator", "Acceptor", "Transducer"} <= framed_submodels
+	assert {"Robot", "Conveyor"} <= framed_submodels
+
+	### the operation is idempotent
+	assert ensure_experimental_frame(framed) == framed
+
+	### removing the frame restores the system under study, name included
+	assert strip_experimental_frame(framed) == sus_ses
+
+	### an SES without a frame is left unchanged by the removal
+	assert strip_experimental_frame(sus_ses) == sus_ses
+
+	### a frame already written by the AI is replaced by the deterministic one,
+	### and its descriptions are kept
+	written = normalize_ses(
+		{
+			"name": "AssemblyLine",
+			"aspects": [
+				{
+					"name": "parts",
+					"entities": [
+						{"name": "Robot", "description": "Welds a part."},
+						{
+							"name": "ExperimentalFrame",
+							"description": "The frame written by the AI.",
+							"aspects": [
+								{
+									"name": "ef",
+									"entities": [
+										{
+											"name": "Generator",
+											"description": "Injects the parts.",
+										},
+										{"name": "Acceptor"},
+										{"name": "Transducer"},
+									],
+								}
+							],
+						},
+					],
+				}
+			],
+		}
+	)
+
+	rebuilt = ensure_experimental_frame(written)
+	rebuilt_parts = {entity["name"]: entity for entity in rebuilt["aspects"][0]["entities"]}
+
+	assert set(rebuilt_parts) == {"SystemUnderStudy", "ExperimentalFrame"}
+	assert [
+		entity["name"] for entity in rebuilt_parts["SystemUnderStudy"]["aspects"][0]["entities"]
+	] == ["Robot"]
+
+	rebuilt_frame = rebuilt_parts["ExperimentalFrame"]
+
+	assert [entity["name"] for entity in rebuilt_frame["aspects"][0]["entities"]] == [
+		"Generator",
+		"Acceptor",
+		"Transducer",
+	]
+	assert rebuilt_frame["aspects"][0]["entities"][0]["description"] == "Injects the parts."
+	assert rebuilt_frame["aspects"][0]["entities"][1]["description"] == (EF_COMPONENTS[1][1])
+
+	### an entity of the system that already uses a name of the frame is kept:
+	### the component is renamed instead (axiom of uniformity)
+	clashing = normalize_ses(
+		{
+			"name": "Warehouse",
+			"aspects": [
+				{
+					"name": "equipment",
+					"entities": [
+						{"name": "Generator", "description": "The generator of the warehouse."},
+						{"name": "Shelf"},
+					],
+				}
+			],
+		}
+	)
+
+	clashing_framed = ensure_experimental_frame(clashing)
+	clashing_names = ses_entity_names(clashing_framed)
+
+	assert clashing_names.count("Generator") == 1
+	assert "Generator2" in clashing_names
+	assert "Acceptor" in clashing_names
+	assert "Transducer" in clashing_names
+	assert clashing_framed["name"] == "Warehouse"
+
+	### a frame put in a specialization by the AI is not lost: the only
+	### alternative left is kept as a decomposition of the entity
+	specialized = normalize_ses(
+		{
+			"name": "Line",
+			"specializations": [
+				{
+					"name": "kind",
+					"entities": [
+						{"name": "Robot", "description": "Welds a part."},
+						{"name": "ExperimentalFrame"},
+					],
+				}
+			],
+		}
+	)
+
+	specialized_stripped = strip_experimental_frame(specialized)
+
+	assert [aspect["name"] for aspect in specialized_stripped["aspects"]] == ["kind"]
+	assert [entity["name"] for entity in specialized_stripped["aspects"][0]["entities"]] == [
+		"Robot"
+	]
+	assert not experimental_frame_present(specialized_stripped)
+
+	### the prompts describe the frame only when it is asked for
+	assert "ExperimentalFrame" in ses_system_prompt(experimental_frame=True)
+	assert "ExperimentalFrame" not in ses_system_prompt()
+
+	framed_pes = framed_session.pes()
+	framed_prompt = pes_coupled_prompt("build it", framed_pes, pes_submodels(framed_pes))
+
+	assert "Experimental Frame (EF)" in framed_prompt
+	assert "Acceptor" in framed_prompt
+
+	plain_prompt = pes_coupled_prompt("build it", {"name": "Line", "children": []}, [])
+
+	assert "Experimental Frame" not in plain_prompt
+
+	### the generation integrates the frame when it is asked for, and only then
+	class FrameAdapter:
+		"""Adapter returning the SES of the assembly line."""
+
+		def __init__(self, answer):
+			self.answer = json.dumps(answer)
+
+		def generate_output(self, prompt, system_prompt=None, on_token=None, stop_event=None):
+			return self.answer
+
+	generated = generate_ses(FrameAdapter(sus_ses), "build an assembly line")
+
+	assert not experimental_frame_present(generated)
+
+	generated_framed = generate_ses(
+		FrameAdapter(sus_ses),
+		"build an assembly line",
+		experimental_frame=True,
+	)
+
+	assert experimental_frame_present(generated_framed)
+	assert generated_framed["name"] == "AssemblyLine"
+
+	### the payload remembers the choice
+	payload = build_ses_payload(generated_framed, experimental_frame=True)
+
+	assert payload["experimental_frame"] is True
+	assert payload["version"] == SES_PAYLOAD_VERSION
+	assert build_ses_payload(sus_ses)["experimental_frame"] is False
+
+	### the components of the frame are declared even when the AI answers from
+	### the SES and forgets them
+	partial_answer = {
+		"name": "AssemblyLine",
+		"inputs": 1,
+		"outputs": 1,
+		"submodels": [
+			{
+				"label": "Robot",
+				"generate": "behavior",
+				"behavior": "Welds a part.",
+				"inputs": 1,
+				"outputs": 1,
+			}
+		],
+		"connections": [
+			{"source": "input", "source_port": 0, "target": "Robot", "target_port": 0},
+			{"source": "Robot", "source_port": 0, "target": "output", "target_port": 0},
+		],
+	}
+
+	assert [name for name, _ in experimental_frame_components(generated_framed)] == [
+		"Generator",
+		"Acceptor",
+		"Transducer",
+	]
+
+	completed = add_experimental_frame_submodels(
+		json.loads(json.dumps(partial_answer)), generated_framed
+	)
+
+	assert [entry["label"] for entry in completed["submodels"]] == [
+		"Robot",
+		"Generator",
+		"Acceptor",
+		"Transducer",
+	]
+	assert completed["submodels"][1]["generate"] == "behavior"
+	assert completed["submodels"][1]["inputs"] == 1
+	assert completed["submodels"][1]["outputs"] == 1
+	assert completed["submodels"][1]["behavior"] == EF_COMPONENTS[0][1]
+
+	### an answer that already declares them is left untouched
+	assert len(add_experimental_frame_submodels(completed, generated_framed)["submodels"]) == 4
+
+	### the SES path of the coupled generation keeps the frame as well
+	class StructureAdapter(FrameAdapter):
+		"""Adapter returning the structure of the line and its frame."""
+
+		def generate_coupled_model_json(self, prompt, **kwargs):
+			self.prompt = prompt
+			return json.dumps(partial_answer)
+
+	structure_adapter = StructureAdapter(partial_answer)
+	built = generate_coupled_structure(structure_adapter, "build it", generated_framed)
+	built_labels = {entry["label"] for entry in built["submodels"]}
+
+	assert built_labels == {"Robot", "Generator", "Acceptor", "Transducer"}
+	assert "Experimental Frame (EF)" in structure_adapter.prompt
+
+	### ------------------------------------------------------------------
+	### Attached files
+	### ------------------------------------------------------------------
+	import tempfile
+
+	def tiny_pdf(text):
+		"""Return the bytes of a one-page PDF displaying ``text``."""
+		stream = b"BT /F1 18 Tf 72 720 Td (" + text.encode("latin-1") + b") Tj ET"
+		objects = [
+			b"<< /Type /Catalog /Pages 2 0 R >>",
+			b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+			(
+				b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+				b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"
+			),
+			b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+			b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+		]
+
+		parts = [b"%PDF-1.4\n"]
+		offsets = []
+
+		for index, body in enumerate(objects, 1):
+			offsets.append(sum(len(part) for part in parts))
+			parts.append(b"%d 0 obj\n" % index + body + b"\nendobj\n")
+
+		xref = sum(len(part) for part in parts)
+		parts.append(b"xref\n0 %d\n" % (len(objects) + 1))
+		parts.append(b"0000000000 65535 f \n")
+
+		for offset in offsets:
+			parts.append(b"%010d 00000 n \n" % offset)
+
+		parts.append(
+			b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n"
+			% (len(objects) + 1, xref)
+		)
+
+		return b"".join(parts)
+
+	attachments_dir = tempfile.mkdtemp(prefix="ses_attachments_")
+
+	def write_attachment(name, content, mode="w"):
+		"""Write a temporary attachment and return its path."""
+		path = os.path.join(attachments_dir, name)
+
+		with open(path, mode) as stream:
+			stream.write(content)
+
+		return path
+
+	notes = write_attachment("notes.txt", "The warehouse stores pallets on the shelves.\n")
+	terms = write_attachment("terms.json", json.dumps({"Shelf": "Holds pallets"}))
+	report = write_attachment("report.pdf", tiny_pdf("Warehouse report"), "wb")
+
+	### text, JSON and PDF attachments are extracted to plain text
+	assert "pallets" in extract_attachment_text(notes)
+	assert '"Shelf"' in extract_attachment_text(terms)
+	assert "Warehouse report" in extract_attachment_text(report)
+
+	### a large file is truncated
+	truncated = extract_attachment_text(
+		write_attachment("long.txt", "x" * (MAX_ATTACHMENT_CHARS + 500))
+	)
+
+	assert len(truncated) <= MAX_ATTACHMENT_CHARS + 40
+	assert truncated.endswith("[attachment truncated]")
+
+	### the block sent to the AI names the files and keeps a budget
+	block = attachments_prompt_text(
+		[
+			{"path": notes, "text": "The warehouse stores pallets on the shelves."},
+			{"path": report, "text": "Warehouse report"},
+		]
+	)
+
+	assert block.startswith("Attached documents")
+	assert "<<<ATTACHMENTS" in block and block.endswith("ATTACHMENTS>>>")
+	assert "### notes.txt" in block
+	assert "### report.pdf" in block
+
+	limited = attachments_prompt_text(
+		[
+			{"path": notes, "text": "a" * 40},
+			{"path": report, "text": "b" * 40},
+		],
+		max_chars=10,
+	)
+
+	assert limited.count("omitted") == 1
+
+	### no attachment: no block, and the prompts are unchanged
+	assert attachments_prompt_text([]) == ""
+	assert attachments_prompt_text([{"path": notes, "text": "   "}]) == ""
+	assert "ATTACHMENTS" not in ses_user_prompt("build it", "")
+
+	### the SES prompt carries the block before the request
+	with_attachments = ses_user_prompt("build it", "", attachments_text=block)
+
+	assert block in with_attachments
+	assert with_attachments.index("<<<ATTACHMENTS") < with_attachments.index("User request:")
+
+	### the coupled prompts and the pruning guidance carry it too
+	assert block in coupled_prompt_from_ses("build it", sus_ses, attachments_text=block)
+	assert block in pes_coupled_prompt(
+		"build it",
+		framed_pes,
+		pes_submodels(framed_pes),
+		attachments_text=block,
+	)
+
+	sus_decision = PruningSession(with_choice).decisions()[0]
+	guidance_prompt = pruning_question_prompt(sus_decision, "build it", "", attachments_text=block)
+
+	assert "Attached documents" in guidance_prompt
+	assert "### notes.txt" in guidance_prompt
+
+	### a missing file is reported generically, with its name
+	try:
+		extract_attachment_text(os.path.join(attachments_dir, "missing.txt"))
+	except SESError as error:
+		assert "missing.txt" in str(error)
+	else:
+		raise AssertionError("a missing attachment must be reported")
+
+	### an image needs the OCR library: the message says what to install
+	image = write_attachment("scan.png", b"\x89PNG\r\n\x1a\n", "wb")
+
+	try:
+		extract_attachment_text(image)
+	except SESError as error:
+		message = str(error)
+		assert (
+			"pytesseract" in message or "tesseract" in message.lower() or "scan.png" in message
+		), message
+	else:
+		print("OCR library installed: the image attachment was read")
+
+	### the generation functions forward the block
+	class AttachmentAdapter(FrameAdapter):
+		"""Adapter recording the prompts it receives."""
+
+		def __init__(self, answer):
+			super().__init__(answer)
+			self.prompts = []
+
+		def generate_output(self, prompt, system_prompt=None, on_token=None, stop_event=None):
+			self.prompts.append(prompt)
+			return super().generate_output(prompt, system_prompt, on_token, stop_event)
+
+	attachment_adapter = AttachmentAdapter(sus_ses)
+	generate_ses(attachment_adapter, "build it", attachments_text=block)
+
+	assert block in attachment_adapter.prompts[-1]
+
+	structure_adapter = StructureAdapter(partial_answer)
+	built = generate_coupled_structure(
+		structure_adapter, "build it", generated_framed, attachments_text=block
+	)
+
+	assert {entry["label"] for entry in built["submodels"]} == {
+		"Robot",
+		"Generator",
+		"Acceptor",
+		"Transducer",
+	}
+	assert block in structure_adapter.prompt
+
+	### the payload keeps the attachments of the request
+	attached_payload = build_ses_payload(
+		generated_framed,
+		experimental_frame=True,
+		attachments=[{"path": notes, "text": "The warehouse stores pallets."}],
+	)
+
+	assert attached_payload["attachments"] == [
+		{"path": notes, "text": "The warehouse stores pallets."}
+	]
+	assert build_ses_payload(sus_ses)["attachments"] == []
+	assert SES_PAYLOAD_VERSION == 5
+
+	### ------------------------------------------------------------------
+	### AI performance metrics and trace
+	### ------------------------------------------------------------------
+	class StreamingAdapter:
+		"""Adapter streaming a fixed answer in two chunks."""
+
+		def __init__(self, answer='{"ok": true}', error=None):
+			self.model_name = "test-model"
+			self.base_prompt = "base"
+			self.answer = answer
+			self.error = error
+			self.prompts = []
+
+		def generate_output(self, prompt="", system_prompt=None, on_token=None, stop_event=None):
+			self.prompts.append(prompt)
+
+			if self.error is not None:
+				raise self.error
+
+			middle = len(self.answer) // 2
+
+			for chunk in (self.answer[:middle], self.answer[middle:]):
+				if on_token is not None:
+					on_token(chunk)
+
+			return self.answer
+
+	assert adapter_model_name(StreamingAdapter()) == "test-model"
+	assert adapter_model_name(object()) == ""
+	assert context_characters("abc", "de") == 5
+	assert context_characters("", "", [{"content": "xyz"}]) == 3
+	assert format_duration(0) == "0.0 s"
+	assert "min" in format_duration(75)
+
+	### a streamed request is measured and its tokens are forwarded
+	run = LLMRun(label="test", model=adapter_model_name(StreamingAdapter()))
+	assert run.snapshot()["requests"] == 0
+	assert run.snapshot()["rate"] == 0.0
+	assert "0.0 tok/s" not in metrics_text(run.snapshot())
+
+	### a request that did not stream yet shows no zero rate
+	started = LLMRun(model="started")
+	started.begin("answer", 12)
+	started_text = metrics_text(started.snapshot())
+
+	assert "waiting for the first token" in started_text
+	assert "0.0 tok/s" not in started_text
+	assert "0 token(s)" not in started_text
+
+	started.end("")
+
+	### a single early chunk does not report an absurd rate
+	burst = LLMRun(model="burst")
+	burst.begin("answer", 8)
+	burst.add_token("abcd")
+	burst_rate = burst.snapshot()["rate"]
+
+	assert burst_rate > 0
+	assert burst_rate <= (1.0 / MIN_RATE_SECONDS) + 1e-6, burst_rate
+	burst.end("abcd")
+
+	received = []
+	answer = TracedAdapter(StreamingAdapter(), run).generate_output(
+		"build it", system_prompt="sys", on_token=received.append
+	)
+
+	assert answer == '{"ok": true}'
+	assert "".join(received) == answer
+
+	snapshot = run.snapshot(trace=True)
+
+	assert snapshot["requests"] == 1
+	assert snapshot["context"] == len("build it") + len("sys")
+	assert snapshot["characters"] == len(answer)
+	assert snapshot["tokens"] == len(answer) / TOKEN_CHARACTERS
+	assert snapshot["rate"] > 0
+	assert snapshot["running"] is False
+	assert answer in snapshot["trace"]
+	assert "request 1" in snapshot["trace"]
+	assert "context 11 char(s)" in snapshot["trace"]
+
+	line = metrics_text(snapshot)
+
+	assert "test-model" in line
+	assert "tok/s" in line
+	assert "1 request(s)" in line
+	assert "test-model" in run.summary()
+	assert "1 request(s)" in run.summary()
+
+	### a provider that does not stream still records its answer
+	quiet = LLMRun(model="quiet")
+	quiet.begin("answer", 20)
+	quiet.end("the whole answer")
+	quiet_snapshot = quiet.snapshot(trace=True)
+
+	assert quiet_snapshot["characters"] == len("the whole answer")
+	assert "the whole answer" in quiet_snapshot["trace"]
+	assert quiet_snapshot["first_token"] is None
+
+	### an error is forwarded and kept in the trace
+	failing = LLMRun(model="failing")
+
+	try:
+		TracedAdapter(StreamingAdapter(error=SESError("boom")), failing).generate_output("x")
+	except SESError as error:
+		assert str(error) == "boom"
+	else:
+		raise AssertionError("the adapter error must be forwarded")
+
+	failed_snapshot = failing.snapshot(trace=True)
+
+	assert failed_snapshot["error"] == "boom"
+	assert "error: boom" in failed_snapshot["trace"]
+	assert "last error: boom" in metrics_text(failed_snapshot)
+
+	### the trace is bounded
+	bounded = LLMRun()
+	bounded.begin("answer", 0)
+	bounded.add_token("x" * (MAX_TRACE_CHARS + 100))
+	bounded.end()
+
+	assert len(bounded.snapshot(trace=True)["trace"]) <= MAX_TRACE_CHARS + 200
+
+	### the live view receives throttled snapshots and never breaks the run
+	updates = []
+	live = LLMRun(model="live")
+	live.on_update = updates.append
+	live.begin("answer", 1)
+	live.add_token("a")
+	live.end("a")
+
+	assert updates
+	assert updates[-1]["model"] == "live"
+
+	### the generation functions measure their requests through the proxy
+	measured = LLMRun()
+	generate_ses(TracedAdapter(FrameAdapter(sus_ses), measured), "build it", "")
+
+	measured_snapshot = measured.snapshot()
+
+	assert measured_snapshot["requests"] == 1
+	assert measured_snapshot["context"] > 0
+	assert measured_snapshot["characters"] > 0
+
+	### the temporary attachments are not kept
+	for name in os.listdir(attachments_dir):
+		os.remove(os.path.join(attachments_dir, name))
+
+	os.rmdir(attachments_dir)
 
 	print("All SES generator self-tests passed!")
 
