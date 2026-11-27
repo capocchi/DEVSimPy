@@ -8,7 +8,7 @@
 #                    L. CAPOCCHI (capocchi@univ-corse.fr)
 #                SPE Lab - SISU Group - University of Corsica
 #                     --------------------------------
-# Version 1.4                                      last modified:  11/26/26
+# Version 1.5                                      last modified:  11/27/26
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
 #
 # GENERAL NOTES AND REMARKS:
@@ -40,11 +40,13 @@
 # written can be chosen in the assistant.
 #
 # The plug-in has its own settings, edited from the assistant ("Settings...")
-# and stored in "ses_generator.cfg" next to this module: the ontology and the
-# attached files can be disabled (their rows are hidden and their content is
-# not sent to the AI) and the default output folder can be changed. The file
-# is plain text and can also be edited by hand; SES_GENERATOR_CONFIG points to
-# another file when the plug-in directory is read only.
+# or from the 'Properties' button of the Preferences Manager (Plug-ins tab,
+# through the Config function that DEVSimPy calls) and stored in
+# "ses_generator.cfg" next to this module: the ontology and the attached files
+# can be disabled (their rows are hidden and their content is not sent to the
+# AI) and the default output folder can be changed. The file is plain text and
+# can also be edited by hand; SES_GENERATOR_CONFIG points to another file when
+# the plug-in directory is read only.
 #
 # The performance of the AI (model, token rate, estimated token counts,
 # context size, elapsed time) is measured on every request and shown while it
@@ -4413,8 +4415,22 @@ DEFAULT_PLUGIN_CONFIG = {
 	"output_dir": "",
 }
 
-### configuration loaded once (see plugin_config)
+### configuration loaded once, then re-read when the file changes (see
+### plugin_config): the file can be edited by hand and the 'Properties'
+### button of the Preferences Manager writes it from another instance
 _plugin_config = None
+_plugin_config_stamp = None
+
+
+def _config_stamp(path):
+	"""Return a value that changes when the configuration file changes."""
+	try:
+		info = os.stat(path)
+	except OSError:
+		### the defaults are used while the file does not exist
+		return None
+
+	return (info.st_mtime_ns, info.st_size)
 
 
 def plugin_config_path():
@@ -4479,27 +4495,37 @@ def load_plugin_config(path=None):
 
 
 def plugin_config():
-	"""Return the configuration of the plug-in (read once, then cached)."""
-	global _plugin_config
+	"""Return the configuration of the plug-in.
 
-	if _plugin_config is None:
-		_plugin_config = load_plugin_config()
+	The file is read once and cached; it is read again when it is modified on
+	disk (hand edit, or a save from the 'Properties' button of the
+	Preferences Manager) so that the file stays the only source of truth.
+	"""
+	global _plugin_config, _plugin_config_stamp
+
+	path = plugin_config_path()
+	stamp = _config_stamp(path)
+
+	if _plugin_config is None or stamp != _plugin_config_stamp:
+		_plugin_config = load_plugin_config(path)
+		_plugin_config_stamp = stamp
 
 	return dict(_plugin_config)
 
 
 def reload_plugin_config():
 	"""Forget the cached configuration (it is read again on next use)."""
-	global _plugin_config
+	global _plugin_config, _plugin_config_stamp
 
 	_plugin_config = None
+	_plugin_config_stamp = None
 
 	return plugin_config()
 
 
 def save_plugin_config(config):
 	"""Write the configuration file of the plug-in and return its path."""
-	global _plugin_config
+	global _plugin_config, _plugin_config_stamp
 
 	merged = {
 		"ontology": _config_flag(config.get("ontology"), DEFAULT_PLUGIN_CONFIG["ontology"]),
@@ -4536,6 +4562,7 @@ def save_plugin_config(config):
 	os.replace(temporary, path)
 
 	_plugin_config = merged
+	_plugin_config_stamp = _config_stamp(path)
 
 	return path
 
@@ -6448,6 +6475,52 @@ class SESPruningDialog(wx.Dialog):
 		self.on_cancel(event)
 
 
+### Description shown by the settings dialog and by the documentation area of
+### the Preferences Manager (the module ``__doc__`` is set from it below).
+### It is translated when it is displayed, not at import time.
+PLUGIN_DESCRIPTION = (
+	"SES Generator\n\n"
+	"Right-click a coupled model block, the background of its "
+	"diagram, or the background of a model diagram (even empty), and "
+	"choose 'Generate SES / AI model...' to:\n"
+	"- generate a System Entity Structure (SES toolbox elements: "
+	"entity, aspect Dec, multiple-aspect MultiAspect, specialization "
+	"Spec) from a prompt and an optional ontology;\n"
+	"- attach PDF, text or image files whose extracted text completes "
+	"the request and the generation of the coupled model;\n"
+	"- prune it into a coupled DEVS model with the AI assistant;\n"
+	"- follow the steps of the generation and display the resulting "
+	"coupled model in a graphical view;\n"
+	"- follow the AI performance while it answers (token rate, "
+	"context size, elapsed time) and read the trace of the streamed "
+	"text in the 'LLM performance' tab;\n"
+	"- choose the folder where the archive of a new coupled model and "
+	"its atomic models are written;\n"
+	"- enable or disable the ontology and the attached files, and set "
+	"the default output folder, in the plug-in settings (from the "
+	"assistant or from the 'Properties' button of the Preferences "
+	"Manager, Plug-ins tab); the settings are stored in "
+	"'ses_generator.cfg' next to the plug-in, so no DEVSimPy file is "
+	"modified;\n"
+	"- fill an existing coupled model block, or create a new one in "
+	"the diagram;\n"
+	"- choose the AI model in the SES assistant and in the coupled-model "
+	"assistant (same chooser as the atomic-model assistant);\n"
+	"- store the SES in the model archive (ses.json), restore it when "
+	"the assistant is opened again on that model and keep it after "
+	"every save.\n\n"
+	"The ontology is optional: it can be an OWL/RDF/XML, JSON, "
+	"Turtle or plain text file, and the request alone is enough "
+	"without one. PDF, text and image attachments are optional too "
+	"(PDF files need 'pypdf', images need 'pillow' and 'pytesseract'). "
+	"Both can be disabled in the plug-in settings."
+)
+
+### the documentation area of the Preferences Manager prints the module
+### docstring of the selected plug-in
+__doc__ = PLUGIN_DESCRIPTION
+
+
 class SESGeneratorSettingsDialog(wx.Dialog):
 	"""Configure the optional inputs of the plug-in and its output folder.
 
@@ -6567,6 +6640,14 @@ class SESGeneratorSettingsDialog(wx.Dialog):
 
 		### buttons ------------------------------------------------------
 		button_sizer = wx.BoxSizer(wx.HORIZONTAL)
+
+		### the description of the plug-in used to be shown by the
+		### 'Properties' button: it stays reachable from this dialog
+		self.help_button = wx.Button(panel, label=_("Help"), size=(100, 32))
+		self.help_button.SetToolTip(_("How the plug-in is used and what the settings change."))
+		self.help_button.Bind(wx.EVT_BUTTON, self.on_help)
+		button_sizer.Add(self.help_button, flag=wx.RIGHT, border=8)
+
 		button_sizer.AddStretchSpacer()
 
 		self.save_button = wx.Button(panel, label=_("Save"), size=(100, 32))
@@ -6629,6 +6710,21 @@ class SESGeneratorSettingsDialog(wx.Dialog):
 		"""Forget the default folder."""
 		self.config["output_dir"] = ""
 		self._refresh_folder()
+
+	def on_help(self, event):
+		"""Explain how the plug-in is used and what the settings change."""
+		wx.MessageBox(
+			_(PLUGIN_DESCRIPTION)
+			+ _(
+				"\n\n"
+				"The settings are applied to the assistants opened afterwards; "
+				"an assistant that is already open keeps its own settings and "
+				"can be updated with its 'Settings...' button."
+			),
+			_("SES Generator"),
+			wx.OK | wx.ICON_INFORMATION,
+			self,
+		)
 
 	def on_save(self, event):
 		"""Write the configuration file and close the dialog."""
@@ -9120,7 +9216,9 @@ class SESAssistantDialog(wx.Dialog):
 				"the attached files can be disabled when the SES is built from "
 				"the request alone (their rows are then hidden and their "
 				"content is not sent to the AI), and the default output folder "
-				"can be changed. The settings are stored in 'ses_generator.cfg' "
+				"can be changed. The same dialog is opened by the "
+				"'Properties' button of the Preferences Manager (Plug-ins "
+				"tab). The settings are stored in 'ses_generator.cfg' "
 				"next to the plug-in, so no DEVSimPy file is modified; the "
 				"file is plain text and can be edited by hand.\n\n"
 				"8. Save the model to keep the generated diagram. The SES, the "
@@ -9617,53 +9715,27 @@ def add_ses_menu(*args, **kwargs):
 	_append_ses_item(menu, [model], _menu_canvas(menu))
 
 
-def Config(parent):
-	"""Explain how the plug-in is used (Preferences > Configure)."""
-	### the menu of the diagrams is patched when the plug-in is configured
+def Config(parent=None):
+	"""Open the settings of the plug-in.
+
+	DEVSimPy enables the 'Properties' button of the Preferences Manager
+	(Plug-ins tab) when the module defines ``Config`` and calls it with the
+	``parent`` keyword: this function is therefore the plug-in configuration
+	entry point, with no change to the DEVSimPy files. The dialog edits the
+	settings stored in ``ses_generator.cfg`` next to this module.
+	"""
+	### the diagram menus and the persistence hook are installed when the
+	### plug-in is configured (DEVSimPy has no event for them)
 	_install_canvas_menu_hook()
 	_install_coupled_model_selector_hook()
 	install_ses_persistence_hook()
 
-	wx.MessageBox(
-		_(
-			"SES Generator\n\n"
-			"Right-click a coupled model block, the background of its "
-			"diagram, or the background of a model diagram (even empty), and "
-			"choose 'Generate SES / AI model...' to:\n"
-			"- generate a System Entity Structure (SES toolbox elements: "
-			"entity, aspect Dec, multiple-aspect MultiAspect, specialization "
-			"Spec) from a prompt and an optional ontology;\n"
-			"- attach PDF, text or image files whose extracted text completes "
-			"the request and the generation of the coupled model;\n"
-			"- prune it into a coupled DEVS model with the AI assistant;\n"
-			"- follow the steps of the generation and display the resulting "
-			"coupled model in a graphical view;\n"
-			"- follow the AI performance while it answers (token rate, "
-			"context size, elapsed time) and read the trace of the streamed "
-			"text in the 'LLM performance' tab;\n"
-			"- choose the folder where the archive of a new coupled model and "
-			"its atomic models are written;\n"
-			"- enable or disable the ontology and the attached files, and set "
-			"the default output folder, in the plug-in settings (stored in "
-			"'ses_generator.cfg' next to the plug-in, no DEVSimPy file is "
-			"modified);\n"
-			"- fill an existing coupled model block, or create a new one in "
-			"the diagram;\n"
-			"- choose the AI model in the SES assistant and in the coupled-model "
-			"assistant (same chooser as the atomic-model assistant);\n"
-			"- store the SES in the model archive (ses.json), restore it when "
-			"the assistant is opened again on that model and keep it after "
-			"every save.\n\n"
-			"The ontology is optional: it can be an OWL/RDF/XML, JSON, "
-			"Turtle or plain text file, and the request alone is enough "
-			"without one. PDF, text and image attachments are optional too "
-			"(PDF files need 'pypdf', images need 'pillow' and 'pytesseract'). "
-			"Both can be disabled in the plug-in settings."
-		),
-		_("SES Generator"),
-		wx.OK | wx.ICON_INFORMATION,
-		parent,
-	)
+	dialog = SESGeneratorSettingsDialog(parent, plugin_config())
+
+	try:
+		return dialog.ShowModal() == wx.ID_OK
+	finally:
+		dialog.Destroy()
 
 
 def UnConfig():
@@ -10873,6 +10945,13 @@ def _self_test():
 			assert edited["attachments"] is True
 			assert edited["output_dir"] == "C:\\models\\#1"
 
+			### the cached configuration notices the hand edit by itself
+			assert plugin_config() == {
+				"ontology": True,
+				"attachments": True,
+				"output_dir": "C:\\models\\#1",
+			}
+
 			### the chosen folder is stored in the plug-in configuration
 			reload_plugin_config()
 			assert _remember_output_dir(directory) == directory
@@ -10893,6 +10972,19 @@ def _self_test():
 				os.environ["SES_GENERATOR_CONFIG"] = previous_env
 
 			reload_plugin_config()
+
+		### the 'Properties' button of the Preferences Manager -------------
+		### DEVSimPy enables it when the module defines Config and calls
+		### module.Config(parent=<panel>): the dialog is not created here
+		### (the self-test runs without a display)
+		assert callable(Config)
+		assert "parent" in inspect.signature(Config).parameters
+		assert inspect.signature(Config).parameters["parent"].default is None
+		assert issubclass(SESGeneratorSettingsDialog, wx.Dialog)
+		assert "SES Generator" in PLUGIN_DESCRIPTION
+		assert "Properties" in PLUGIN_DESCRIPTION
+		### the documentation area of the Preferences Manager reads __doc__
+		assert __doc__ == PLUGIN_DESCRIPTION
 
 	### Code-less behavior submodels ----------------------------------
 	structure = {
