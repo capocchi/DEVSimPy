@@ -6767,6 +6767,7 @@ class SESAssistantDialog(wx.Dialog):
 		canvas=None,
 		create=False,
 		position=None,
+		structure_only=False,
 	):
 		super().__init__(parent, id=wx.ID_ANY, title=_("SES Generator"))
 
@@ -6776,6 +6777,10 @@ class SESAssistantDialog(wx.Dialog):
 		self._adapter_signature = None
 		self.create = bool(create)
 		self.position = position
+		### the wizard only needs the structure: the model is built by the caller
+		self.structure_only = bool(structure_only)
+		self.generated_structure = None
+		self.generated_payload = None
 		self.ses = None
 		self.structure = None
 		self.pes = None
@@ -7093,7 +7098,11 @@ class SESAssistantDialog(wx.Dialog):
 		self.prune_button.Bind(wx.EVT_BUTTON, self.on_prune)
 		toolbar.Add(self.prune_button, flag=wx.RIGHT, border=8)
 
-		self.build_button = wx.Button(ses_static, label=_("Generate coupled model"), size=(190, 30))
+		self.build_button = wx.Button(
+			ses_static,
+			label=_("Use this model") if self.structure_only else _("Generate coupled model"),
+			size=(190, 30),
+		)
 		self.build_button.Bind(wx.EVT_BUTTON, self.on_generate_model)
 		toolbar.Add(self.build_button, flag=wx.RIGHT, border=8)
 
@@ -7756,19 +7765,9 @@ class SESAssistantDialog(wx.Dialog):
 
 		self._refresh_preview()
 
-	def _store_payload(self, prompt=None):
-		"""Store the current SES in the model archive.
-
-		Returns:
-			tuple: ``(stored, message)``, where ``stored`` tells whether the
-			archive was updated.
-		"""
-		archive = self._archive()
-
-		if not is_model_archive(archive):
-			return False, _("SES not stored: save the model first.")
-
-		payload = build_ses_payload(
+	def _payload(self, prompt=None):
+		"""Return the payload describing the current SES."""
+		return build_ses_payload(
 			self.ses,
 			structure=self.structure,
 			prompt=(self.prompt_input.GetValue().strip() if prompt is None else prompt),
@@ -7783,6 +7782,20 @@ class SESAssistantDialog(wx.Dialog):
 			experimental_frame=self.experimental_frame,
 			attachments=self.attachments,
 		)
+
+	def _store_payload(self, prompt=None):
+		"""Store the current SES in the model archive.
+
+		Returns:
+			tuple: ``(stored, message)``, where ``stored`` tells whether the
+			archive was updated.
+		"""
+		archive = self._archive()
+
+		if not is_model_archive(archive):
+			return False, _("SES not stored: save the model first.")
+
+		payload = self._payload(prompt=prompt)
 
 		if not write_ses(archive, payload):
 			return False, _("SES not stored: the model archive could not be updated.")
@@ -8734,6 +8747,12 @@ class SESAssistantDialog(wx.Dialog):
 					"generated from the SES.\n\nContinue?"
 				)
 
+		if self.structure_only:
+			message = _(
+				"The coupled model '{label}' will be built by the model generator "
+				"wizard from the generated structure.\nContinue?"
+			).format(label=self._model_name())
+
 		answer = wx.MessageBox(
 			message,
 			_("SES Generator"),
@@ -8899,6 +8918,11 @@ class SESAssistantDialog(wx.Dialog):
 					),
 				)
 
+		### the wizard builds the model itself: return the structure instead
+		if self.structure_only:
+			self._on_structure_only(structure, prompt)
+			return
+
 		self.generation_log.update("apply", STEP_RUNNING)
 
 		created = self.create
@@ -9014,6 +9038,37 @@ class SESAssistantDialog(wx.Dialog):
 			wx.OK | wx.ICON_INFORMATION,
 			self,
 		)
+
+	def _on_structure_only(self, structure, prompt):
+		"""Return the generated structure to the caller (model wizard).
+
+		Nothing is written on the disk and the diagram is left untouched: the
+		wizard creates the archive and builds the coupled model.
+		"""
+		self.generated_structure = structure
+		self.generated_payload = self._payload(prompt=prompt)
+
+		self.generation_log.update(
+			"apply",
+			STEP_SKIPPED,
+			_("The coupled model is created by the model generator wizard."),
+		)
+		self.generation_log.update(
+			"store",
+			STEP_SKIPPED,
+			_("The SES is stored with the model created by the wizard."),
+		)
+
+		self._refresh_preview()
+		self._set_busy(False)
+		self._set_status(
+			_("Structure generated: {submodels} submodel(s), {connections} connection(s).").format(
+				submodels=len(structure.get("submodels") or []),
+				connections=len(structure.get("connections") or []),
+			)
+		)
+		self._show_page(self.preview_page)
+		self.EndModal(wx.ID_OK)
 
 	def _on_structure_failed(self, error):
 		"""Report a coupled model generation error."""
@@ -9667,11 +9722,24 @@ def _install_coupled_model_selector_hook():
 	return True
 
 
-def open_ses_assistant(block, parent=None, canvas=None, create=False, position=None):
+def open_ses_assistant(
+	block,
+	parent=None,
+	canvas=None,
+	create=False,
+	position=None,
+	structure_only=False,
+):
 	"""Open the SES assistant on a coupled model block.
 
 	When ``create`` is True (or no block is given), the assistant builds a
 	new coupled model block in ``canvas`` instead of editing an existing one.
+
+	When ``structure_only`` is True, the generated structure is not applied:
+	it is returned to the caller (the model generator wizard), which builds
+	the model. The result is a dict with the ``structure``, ``payload``,
+	``output_dir`` and ``archive`` keys, or ``None`` when the assistant was
+	cancelled.
 	"""
 	if parent is None:
 		try:
@@ -9691,12 +9759,24 @@ def open_ses_assistant(block, parent=None, canvas=None, create=False, position=N
 		canvas=canvas,
 		create=create,
 		position=position,
+		structure_only=structure_only,
 	)
 
+	result = None
+
 	try:
-		dialog.ShowModal()
+		if dialog.ShowModal() == wx.ID_OK and structure_only:
+			### read everything before the dialog is destroyed
+			result = {
+				"structure": dialog.generated_structure,
+				"payload": dialog.generated_payload,
+				"output_dir": dialog.output_dir,
+				"archive": dialog._archive(),
+			}
 	finally:
 		dialog.Destroy()
+
+	return result
 
 
 @PluginManager.register("ADD_STATE_TRAJECTORY_MENU", "ADD_WCOMP_STRATEGY_MENU")
@@ -10985,6 +11065,15 @@ def _self_test():
 		assert "Properties" in PLUGIN_DESCRIPTION
 		### the documentation area of the Preferences Manager reads __doc__
 		assert __doc__ == PLUGIN_DESCRIPTION
+
+		### the model generator wizard only needs the generated structure ----
+		assert issubclass(SESAssistantDialog, wx.Dialog)
+		assistant_parameters = inspect.signature(SESAssistantDialog.__init__).parameters
+		assert "structure_only" in assistant_parameters
+		assert assistant_parameters["structure_only"].default is False
+		open_parameters = inspect.signature(open_ses_assistant).parameters
+		assert "structure_only" in open_parameters
+		assert open_parameters["structure_only"].default is False
 
 	### Code-less behavior submodels ----------------------------------
 	structure = {

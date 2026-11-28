@@ -7,10 +7,18 @@ Usage:
 
 import os  
 import builtins
+import sys
+import types
 
 from ApplicationController import TestApp
 from config import UpdateBuiltins # pyright: ignore[reportMissingImports]
-from WizardGUI import ModelGeneratorWizard, atomicCode, coupledCode # type: ignore
+from PluginManager import PluginManager
+from WizardGUI import (  # type: ignore
+	ModelGeneratorWizard,
+	_ses_generator_module,
+	atomicCode,
+	coupledCode,
+)
 
 UpdateBuiltins()
 
@@ -65,8 +73,42 @@ def _check_coupled_ai_support(wizard):
 	assert hasattr(wizard, "generated_coupled_session")
 	assert hasattr(wizard, "apply_coupled_structure")
 	assert wizard.apply_coupled_structure(object()) == (0, 0)
+	### the SES Generator plug-in can drive the coupled page instead
+	assert hasattr(wizard, "ses_plugin")
+	assert hasattr(wizard, "ses_payload")
+	assert hasattr(wizard, "ses_generated")
+	assert wizard.ses_payload is None
+	assert wizard.ses_generated is False
 
 
+def _check_ses_generator_resolution():
+	"""Only an enabled plug-in exposing the assistant is used."""
+	original = sys.modules.get("ses_generator")
+	was_enabled = "ses_generator" in PluginManager.enabled_plugin
+	fake = types.ModuleType("ses_generator")
+	fake.open_ses_assistant = lambda *args, **kwargs: None
+
+	sys.modules["ses_generator"] = fake
+
+	try:
+		if not was_enabled:
+			PluginManager.enabled_plugin.append("ses_generator")
+
+		assert _ses_generator_module() is fake
+
+		PluginManager.enabled_plugin.remove("ses_generator")
+		assert _ses_generator_module() is None
+	finally:
+		if was_enabled and "ses_generator" not in PluginManager.enabled_plugin:
+			PluginManager.enabled_plugin.append("ses_generator")
+
+		if original is None:
+			sys.modules.pop("ses_generator", None)
+		else:
+			sys.modules["ses_generator"] = original
+
+
+_check_ses_generator_resolution()
 _check_coupled_ai_support(frame)
 
 app.RunTest(frame)
