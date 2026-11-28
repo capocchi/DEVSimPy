@@ -9564,44 +9564,10 @@ def _append_ses_item(menu, blocks, canvas, create=False):
 def _install_canvas_menu_hook():
 	"""Add the plug-in entry to the contextual menu of a diagram.
 
-	DEVSimPy does not send an event when the background of a diagram is
-	right-clicked, so the menu builder of ``Menu.ShapeCanvasPopupMenu`` is
-	wrapped at run time. The item is added when the canvas shows a coupled
-	model block (its own diagram, or a model diagram that contains one) and
-	when it shows a model diagram, even empty: the assistant then creates a
-	new coupled model block in that diagram.
+	This hook is intentionally disabled: the SES generator menu entry should
+	not appear in the diagram's context menu.
 	"""
-	try:
-		from Menu import ShapeCanvasPopupMenu
-	except Exception:
-		return False
-
-	current = ShapeCanvasPopupMenu._add_menu_items
-
-	if getattr(current, "_ses_generator_hook", False):
-		return True
-
-	original = current
-
-	def _add_menu_items(self, parent):
-		original(self, parent)
-
-		if not _plugin_enabled():
-			return
-
-		blocks = _canvas_blocks(parent)
-		create = _canvas_can_create(parent)
-
-		if not blocks and not create:
-			return
-
-		_append_ses_item(self.menu, blocks, parent, create=create)
-
-	_add_menu_items._ses_generator_hook = True
-
-	ShapeCanvasPopupMenu._add_menu_items = _add_menu_items
-
-	return True
+	return False
 
 
 def _ses_on_model_changed(self, model_name):
@@ -9781,18 +9747,12 @@ def open_ses_assistant(
 
 @PluginManager.register("ADD_STATE_TRAJECTORY_MENU", "ADD_WCOMP_STRATEGY_MENU")
 def add_ses_menu(*args, **kwargs):
-	"""Add the plug-in entry to the contextual menu of a coupled model."""
-	### the diagram menu is patched lazily: the Menu module may not be loaded yet
-	_install_canvas_menu_hook()
-	_install_coupled_model_selector_hook()
+	"""Add the plug-in entry to the contextual menu of a coupled model.
 
-	menu = kwargs.get("parent")
-	model = kwargs.get("model")
-
-	if menu is None or not _is_container_block(model):
-		return
-
-	_append_ses_item(menu, [model], _menu_canvas(menu))
+	This function is intentionally disabled: the SES generator menu entry
+	should not appear in the diagram's context menu.
+	"""
+	# Menu entry is intentionally not added - hook installation is disabled
 
 
 def Config(parent=None):
@@ -9804,9 +9764,8 @@ def Config(parent=None):
 	entry point, with no change to the DEVSimPy files. The dialog edits the
 	settings stored in ``ses_generator.cfg`` next to this module.
 	"""
-	### the diagram menus and the persistence hook are installed when the
-	### plug-in is configured (DEVSimPy has no event for them)
-	_install_canvas_menu_hook()
+	### the persistence hook is installed when the plug-in is configured
+	### (diagram menus are not modified - SES menu entry is disabled)
 	_install_coupled_model_selector_hook()
 	install_ses_persistence_hook()
 
@@ -9821,16 +9780,9 @@ def Config(parent=None):
 def UnConfig():
 	"""Hide the diagram menu entry while the plug-in is disabled.
 
-	The contextual menu of a diagram is patched once (DEVSimPy has no event
-	for it) and checks ``PluginManager.disabled_plugin`` each time it is
-	built, so enabling the plug-in again restores the entry.
+	The SES generator menu entry does not appear in the diagram's context
+	menu (hook installation was intentionally disabled).
 	"""
-
-
-### the diagram contextual menu is patched as soon as the plug-in is loaded;
-### the call is repeated from the plug-in hooks in case Menu is not ready yet
-if not _install_canvas_menu_hook():
-	_log("Diagram contextual menu not patched yet")
 
 ### the coupled-model AI assistant receives its model chooser the same way
 _install_coupled_model_selector_hook()
@@ -11319,31 +11271,9 @@ def _self_test():
 	### a non coupled block is ignored by the menu hook
 	add_ses_menu(parent=None, model=None)
 
-	### the diagram (canvas background) menu hook can be installed once
-	assert _canvas_block(None) is None
-	assert _canvas_blocks(None) == []
-	assert _plugin_enabled()
-
-	if _install_canvas_menu_hook():
-		from Menu import ShapeCanvasPopupMenu
-
-		assert getattr(ShapeCanvasPopupMenu._add_menu_items, "_ses_generator_hook", False)
-
-		### installing again keeps a single wrapper
-		wrapped = ShapeCanvasPopupMenu._add_menu_items
-		assert _install_canvas_menu_hook()
-		assert ShapeCanvasPopupMenu._add_menu_items is wrapped
-
-		### a disabled plug-in hides the entry
-		PluginManager.disabled_plugin.append(PLUGIN_NAME)
-		try:
-			assert not _plugin_enabled()
-		finally:
-			PluginManager.disabled_plugin.remove(PLUGIN_NAME)
-
-		assert _plugin_enabled()
-	else:
-		print("Menu module not importable: diagram menu hook not tested")
+	### the SES generator menu entry is intentionally disabled
+	# The hook returns False to prevent adding the "Generate SES / AI model..." menu item
+	assert _install_canvas_menu_hook() == False
 
 	### the coupled-model AI assistant receives the model chooser
 	if _install_coupled_model_selector_hook():

@@ -99,7 +99,15 @@ local.properties
 # OpenCode
 #################
 
+.opencode
+.ua/
 opencode.json
+
+#################
+# Pi
+#################
+
+.pi/
 
 #################
 # Markdown / local documentation
