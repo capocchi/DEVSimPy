@@ -84,7 +84,8 @@ def _ses_generator_module():
 def atomicCode(label):
 	# Complete template for atomic model - header ends at line 71 (after closing """)
 	# AI should insert new code AFTER the header (after line 71), not replace everything
-	code = """# -*- coding: utf-8 -*-
+	code = (
+		"""# -*- coding: utf-8 -*-
 
 \"\"\"
 -------------------------------------------------------------------------------
@@ -103,14 +104,17 @@ from DomainInterface import DomainBehavior
 from DomainInterface.Object import Message
 
 ### Model class ----------------------------------------------------------------
-class %s(DomainBehavior):""" % (  # noqa: UP031
-		label,
-		os.path.split(os.path.expanduser("~"))[-1],
-		datetime.datetime.now(),  # noqa: DTZ005
-		label,
+class %s(DomainBehavior):"""
+		% (  # noqa: UP031
+			label,
+			os.path.split(os.path.expanduser("~"))[-1],
+			datetime.datetime.now(),  # noqa: DTZ005
+			label,
+		)
 	)
 
-	code += """
+	code += (
+		"""
 	''' DEVS Class for the model %s
 	'''
 
@@ -154,7 +158,9 @@ class %s(DomainBehavior):""" % (  # noqa: UP031
 
 
 ### add confluent function only for PyPDEVS.
-""" % label
+"""
+		% label
+	)
 
 	code += (
 		"""
@@ -164,9 +170,9 @@ class %s(DomainBehavior):""" % (  # noqa: UP031
 		self.state = self.intTransition()
 		self.state = self.extTransition(inputs)
 		return self.getState()"""
-		if "PyPDEVS" in DEFAULT_DEVS_DIRNAME # type: ignore  # noqa: F821
+		if "PyPDEVS" in DEFAULT_DEVS_DIRNAME  # type: ignore  # noqa: F821
 		else ""
-	)  
+	)
 
 	code += (
 		"""
@@ -180,9 +186,9 @@ class %s(DomainBehavior):""" % (  # noqa: UP031
 		'''
 		# Notify parent of structural change
 		return True"""
-		if "PyPDEVS" in DEFAULT_DEVS_DIRNAME # type: ignore  # noqa: F821
+		if "PyPDEVS" in DEFAULT_DEVS_DIRNAME  # type: ignore  # noqa: F821
 		else ""
-	) 
+	)
 
 	return code
 
@@ -190,7 +196,8 @@ class %s(DomainBehavior):""" % (  # noqa: UP031
 def coupledCode(label):
 	# Complete template for coupled model - header ends at line 175 (after closing """)
 	# AI should insert new code AFTER the header (after line 175), not replace everything
-	code = """# -*- coding: utf-8 -*-
+	code = (
+		"""# -*- coding: utf-8 -*-
 
 \"\"\"
 -------------------------------------------------------------------------------
@@ -204,11 +211,13 @@ def coupledCode(label):
 
 from DomainInterface import DomainStructure
 
-class %s(DomainStructure):""" % (  # noqa: UP031
-		label,
-		os.path.split(os.path.expanduser("~"))[-1],
-		datetime.datetime.now(),  # noqa: DTZ005
-		label,
+class %s(DomainStructure):"""
+		% (  # noqa: UP031
+			label,
+			os.path.split(os.path.expanduser("~"))[-1],
+			datetime.datetime.now(),  # noqa: DTZ005
+			label,
+		)
 	)
 
 	code += """
@@ -230,7 +239,7 @@ class %s(DomainStructure):""" % (  # noqa: UP031
 		'''
 		### False if Top Level
 		return True"""
-		if "PyPDEVS" in DEFAULT_DEVS_DIRNAME # type: ignore  # noqa: F821
+		if "PyPDEVS" in DEFAULT_DEVS_DIRNAME  # type: ignore  # noqa: F821
 		else ""
 	)
 
@@ -403,8 +412,8 @@ class ModelGeneratorWizard(Wizard):
 
 		if "specific_domain_path" in kwargs:
 			domain_path = (
-				kwargs["specific_domain_path"] if kwargs["specific_domain_path"] else DOMAIN_PATH # type: ignore  # noqa: F821
-			)  
+				kwargs["specific_domain_path"] if kwargs["specific_domain_path"] else DOMAIN_PATH  # type: ignore  # noqa: F821
+			)
 			del kwargs["specific_domain_path"]
 		else:
 			domain_path = DOMAIN_PATH  # type: ignore  # noqa: F821
@@ -578,21 +587,21 @@ class ModelGeneratorWizard(Wizard):
 		fb1 = filebrowse.FileBrowseButton(
 			page2,
 			wx.NewIdRef(),
-			startDirectory=DOMAIN_PATH, # type: ignore  # noqa: F821
+			startDirectory=DOMAIN_PATH,  # type: ignore  # noqa: F821
 			labelText="",
 			fileMask="Python File (*.py)|*.py|Compliled Python File (*.pyc)|*.pyc",
 			toolTip=bt5.GetToolTip().GetTip(),
 			changeCallback=python_path_call_back,
-		)  
+		)
 		fb12 = filebrowse.FileBrowseButton(
 			page2,
 			wx.NewIdRef(),
-			startDirectory=DOMAIN_PATH, # type: ignore  # noqa: F821
+			startDirectory=DOMAIN_PATH,  # type: ignore  # noqa: F821
 			labelText="",
 			fileMask="plugins.py",
 			toolTip=bt51.GetToolTip().GetTip(),
 			changeCallback=plugin_path_call_back,
-		)  
+		)
 		fb1.Enable(False)
 		fb12.Enable(False)
 
@@ -694,21 +703,21 @@ class ModelGeneratorWizard(Wizard):
 		fb4 = filebrowse.FileBrowseButton(
 			page3,
 			wx.NewIdRef(),
-			startDirectory=DOMAIN_PATH, # type: ignore  # noqa: F821
+			startDirectory=DOMAIN_PATH,  # type: ignore  # noqa: F821
 			labelText="",
 			fileMask="Python File (*.py)|*.py|Compliled Python File (*.pyc)|*.pyc",
 			toolTip=bt6.GetToolTip().GetTip(),
 			changeCallback=plugin_path_call_back,
-		) 
+		)
 		fb41 = filebrowse.FileBrowseButton(
 			page3,
 			wx.NewIdRef(),
-			startDirectory=DOMAIN_PATH, # type: ignore  # noqa: F821
+			startDirectory=DOMAIN_PATH,  # type: ignore  # noqa: F821
 			labelText="",
 			fileMask="plugins.py",
 			toolTip=bt61.GetToolTip().GetTip(),
 			changeCallback=plugin_path_call_back,
-		)  
+		)
 
 		# AI button
 		bt_ai_coupled = wx.Button(page3, wx.NewIdRef(), _("AI Prompt"))
@@ -925,15 +934,12 @@ class ModelGeneratorWizard(Wizard):
 			self.type = "Coupled"
 			page1.SetNext(page3)
 			page3.SetPrev(page1)
-			### a structure generated by the SES assistant skips the last page
-			page3.SetNext(None if self.ses_generated else page4_2)
+			### the last page asks for the archive of the coupled model
+			page3.SetNext(page4_2)
 			page4_2.SetPrev(page3)
 			### the SES Generator plug-in provides the coupled model assistant
 			self.ses_plugin = _ses_generator_module()
-			bt_ai_coupled.Enable(
-				self.ses_plugin is not None
-				or (not bt6.GetValue() and getattr(builtins, "SELECTED_IA", "") != "")
-			)
+			bt_ai_coupled.Enable(self.ses_plugin is not None)
 
 		# def onBtAIClick(evt):
 		# 	""" Atomic radio button has been pressed.
@@ -981,23 +987,18 @@ class ModelGeneratorWizard(Wizard):
 				dlg.ShowModal()
 
 		def generate_coupled_with_ses(plugin, model_name, inputs, outputs):
-			"""Generate the coupled structure with the SES Generator plug-in."""
-			### the output folder is the one configured in the plug-in
-			try:
-				output_dir = str(plugin.plugin_config().get("output_dir") or "")
-			except Exception as error:
-				output_dir = ""
-				sys.stderr.write(
-					_(f"Cannot read the SES Generator settings: {error}\n")  # noqa: INT001
-				)
+			"""Generate the coupled structure with the SES Generator plug-in.
 
+			The plug-in only provides the SES and the structure: the archive
+			is written by the wizard, at the path chosen in its last page.
+			"""
 			### the assistant works on a block that is not yet in the diagram
 			canvas = self.GetParent()
 
 			if not isinstance(canvas, Container.ShapeCanvas):
 				canvas = None
 
-			block = plugin.create_pending_block(canvas, model_name, output_dir or None)
+			block = plugin.create_pending_block(canvas, model_name)
 			block.input = int(inputs)
 			block.output = int(outputs)
 
@@ -1018,20 +1019,8 @@ class ModelGeneratorWizard(Wizard):
 			self.ses_payload = result.get("payload")
 			self.ses_generated = True
 
-			### the archive is written in the folder configured in the plug-in
-			archive = str(result.get("archive") or "")
-
-			if not archive:
-				archive = plugin.unique_model_path(
-					result.get("output_dir") or output_dir,
-					model_name,
-				)
-
-			fb3.SetValue(archive)
-
-			### the output folder is already chosen: skip the last page
-			page3.SetNext(None)
-			self.ShowPage(page3)
+			### the last page asks for the archive of the coupled model
+			page3.SetNext(page4_2)
 
 		def onBtAIPromtDiagCoupled(evt):
 			"""Open the AI assistant to generate a coupled model structure."""
@@ -1071,7 +1060,8 @@ class ModelGeneratorWizard(Wizard):
 
 			### load the AI params
 			adapter = AdapterFactory.get_adapter_instance(
-				parent=None, params=PARAMS_IA  # type: ignore  # noqa: F821
+				parent=None,
+				params=PARAMS_IA,  # type: ignore  # noqa: F821
 			)
 
 			dialog = AIPrompterDialog(
@@ -1113,13 +1103,8 @@ class ModelGeneratorWizard(Wizard):
 
 		def onBt6Check(evt):
 			"""Python file selector is checked."""
-			selected_ia = getattr(builtins, "SELECTED_IA", "")
-
 			fb4.Enable(not evt.GetEventObject().GetValue())
-			bt_ai_coupled.Enable(
-				self.ses_plugin is not None
-				or (not evt.GetEventObject().GetValue() and selected_ia != "")
-			)
+			bt_ai_coupled.Enable(self.ses_plugin is not None)
 
 		# event handler for check button
 		def onBt61Check(evt):
@@ -1382,7 +1367,7 @@ class ModelGeneratorWizard(Wizard):
 				### create the model on the disk
 				try:
 					zout = zipfile.ZipFile(self.model_path, "w")
-				except Exception as info:  
+				except Exception as info:
 					sys.stdout.write(_(f"ERROR: Enable to create Zip file in Wizard GUI ({info})"))  # noqa: INT001
 					return False
 				else:
@@ -1415,8 +1400,7 @@ class ModelGeneratorWizard(Wizard):
 								os.remove(self.model_path)
 							dlg = wx.MessageDialog(
 								self,
-								_("Error in the generated python code %s:\n%s")
-								% (py_fn, error),
+								_("Error in the generated python code %s:\n%s") % (py_fn, error),
 								_("Wizard Manager"),
 								wx.OK | wx.ICON_ERROR,
 							)
@@ -1459,9 +1443,7 @@ class ModelGeneratorWizard(Wizard):
 						AICoupledSession.save_session(
 							self.model_path,
 							self.generated_coupled_session,
-							session_id=self.generated_coupled_session.get(
-								"session_id"
-							),
+							session_id=self.generated_coupled_session.get("session_id"),
 						)
 			else:
 				### search python file in archive

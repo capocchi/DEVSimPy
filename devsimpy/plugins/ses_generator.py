@@ -12,11 +12,11 @@
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
 #
 # GENERAL NOTES AND REMARKS:
-# The plug-in adds one entry ("Generate SES / AI model...") to the contextual
-# menu of a coupled model block, to the contextual menu of the diagram of that
-# block and to the contextual menu of a model diagram. The dialog asks for a
-# natural-language request and, optionally, an ontology and/or attached files
-# (PDF, text, images), generates a System Entity Structure (SES) that follows
+# For an existing coupled model whose archive contains an SES, the plug-in adds
+# "Edit with SES Generator..." beside Edit in its contextual menu. New model
+# generation is available from the model wizard. The dialog asks for a natural-
+# language request and, optionally, an ontology and/or attached files (PDF,
+# text, images), generates a System Entity Structure (SES) that follows
 # the SES toolbox of the CEA (Wismar University of Applied Sciences), then
 # asks the AI to prune that SES into a coupled DEVS model. The SES tree uses
 # the toolbox elements: entity nodes, aspect nodes (Dec), multiple-aspect
@@ -78,6 +78,7 @@ import threading
 import time
 import zipfile
 from datetime import datetime
+from functools import wraps
 from xml.etree import ElementTree
 
 ### Allow running this file directly for the self-test: the plug-in is
@@ -4219,6 +4220,7 @@ def install_ses_persistence_hook():
 	if getattr(current, SES_SAVE_HOOK, False):
 		return True
 
+	@wraps(current)
 	def save_file_with_ses(self, fileName=None):
 		"""Save the block and keep its SES in the archive."""
 		result = current(self, fileName)
@@ -4233,6 +4235,7 @@ def install_ses_persistence_hook():
 
 		return result
 
+	save_file_with_ses.__name__ = "SaveFile"
 	setattr(save_file_with_ses, SES_SAVE_HOOK, True)
 	ContainerBlock.SaveFile = save_file_with_ses
 
@@ -6480,9 +6483,9 @@ class SESPruningDialog(wx.Dialog):
 ### It is translated when it is displayed, not at import time.
 PLUGIN_DESCRIPTION = (
 	"SES Generator\n\n"
-	"Right-click a coupled model block, the background of its "
-	"diagram, or the background of a model diagram (even empty), and "
-	"choose 'Generate SES / AI model...' to:\n"
+	"Right-click an existing coupled model whose archive contains an SES "
+	"and choose 'Edit with SES Generator...' to reopen it. New coupled "
+	"model generation is available from the model wizard. The assistant can:\n"
 	"- generate a System Entity Structure (SES toolbox elements: "
 	"entity, aspect Dec, multiple-aspect MultiAspect, specialization "
 	"Spec) from a prompt and an optional ontology;\n"
@@ -6494,8 +6497,8 @@ PLUGIN_DESCRIPTION = (
 	"- follow the AI performance while it answers (token rate, "
 	"context size, elapsed time) and read the trace of the streamed "
 	"text in the 'LLM performance' tab;\n"
-	"- choose the folder where the archive of a new coupled model and "
-	"its atomic models are written;\n"
+	"- choose the archive destination in the final step of the model "
+	"wizard when creating a coupled model;\n"
 	"- enable or disable the ontology and the attached files, and set "
 	"the default output folder, in the plug-in settings (from the "
 	"assistant or from the 'Properties' button of the Preferences "
@@ -6769,7 +6772,12 @@ class SESAssistantDialog(wx.Dialog):
 		position=None,
 		structure_only=False,
 	):
-		super().__init__(parent, id=wx.ID_ANY, title=_("SES Generator"))
+		super().__init__(
+			parent,
+			id=wx.ID_ANY,
+			title=_("SES Generator"),
+			style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
+		)
 
 		self.block = block
 		self.canvas = canvas
@@ -6857,9 +6865,9 @@ class SESAssistantDialog(wx.Dialog):
 	### ------------------------------------------------------------------
 	def _build_ui(self):
 		"""Create the widgets of the dialog."""
-		### fit the dialog on the screen: the SES tree and the JSON tabs need room
+		### the SES tree and the JSON tabs need room
 		screen_width, screen_height = wx.DisplaySize()
-		self.SetSize((min(940, screen_width - 60), min(940, screen_height - 80)))
+		self.SetSize((940, 720))
 		self.SetMinSize((760, 560))
 
 		icon_bitmap = load_and_resize_image("coupled.png")
@@ -6900,42 +6908,13 @@ class SESAssistantDialog(wx.Dialog):
 			flag=wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM,
 			border=10,
 		)
+		self._refresh_output_label()
 
-		### output folder of the generated model -------------------------
-		output_row = wx.BoxSizer(wx.HORIZONTAL)
-
-		self.output_label = wx.StaticText(panel, label="", style=wx.ST_ELLIPSIZE_MIDDLE)
-		output_row.Add(self.output_label, proportion=1, flag=wx.ALIGN_CENTER_VERTICAL)
-
-		self.output_button = wx.Button(panel, label=_("Change..."), size=(100, 28))
-		self.output_button.Bind(wx.EVT_BUTTON, self.on_pick_output_dir)
-		output_row.Add(
-			self.output_button,
-			flag=wx.LEFT | wx.ALIGN_CENTER_VERTICAL,
-			border=8,
-		)
-
-		### the optional inputs and the default folder are configurable
 		self.settings_button = wx.Button(panel, label=_("Settings..."), size=(110, 28))
 		self.settings_button.SetToolTip(
-			_(
-				"Choose whether an ontology and attached files may complete the "
-				"request, and the default output folder of the generated models."
-			)
+			_("Choose whether an ontology and attached files may complete the request.")
 		)
 		self.settings_button.Bind(wx.EVT_BUTTON, self.on_edit_settings)
-		output_row.Add(
-			self.settings_button,
-			flag=wx.LEFT | wx.ALIGN_CENTER_VERTICAL,
-			border=8,
-		)
-
-		main_sizer.Add(
-			output_row,
-			flag=wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM,
-			border=10,
-		)
-		self._refresh_output_label()
 
 		### the AI model can be changed without leaving the assistant
 		self.model_selector = ModelSelector(panel, on_change=self.on_model_changed)
@@ -7100,7 +7079,7 @@ class SESAssistantDialog(wx.Dialog):
 
 		self.build_button = wx.Button(
 			ses_static,
-			label=_("Use this model") if self.structure_only else _("Generate coupled model"),
+			label=_("Prune automatically"),
 			size=(190, 30),
 		)
 		self.build_button.Bind(wx.EVT_BUTTON, self.on_generate_model)
@@ -7557,6 +7536,8 @@ class SESAssistantDialog(wx.Dialog):
 		### Buttons ------------------------------------------------------
 		button_sizer = wx.BoxSizer(wx.HORIZONTAL)
 
+		button_sizer.Add(self.settings_button, flag=wx.RIGHT, border=8)
+
 		self.help_button = wx.Button(panel, label=_("Help"), size=(100, 32))
 		self.help_button.Bind(wx.EVT_BUTTON, self.on_help)
 		button_sizer.Add(self.help_button, flag=wx.RIGHT, border=8)
@@ -7593,11 +7574,10 @@ class SESAssistantDialog(wx.Dialog):
 		return str(getattr(self.block, "label", "") or "CoupledModel")
 
 	def _refresh_output_label(self):
-		"""Display the output folder, the archive and the state of the button."""
-		if not hasattr(self, "output_label"):
-			return
-
-		self.output_label.SetLabel(_("Output folder: {path}").format(path=self.output_dir))
+		"""Refresh the archive label and any output-folder controls."""
+		if hasattr(self, "output_label"):
+			self.output_label.SetLabel(_("Output folder: {path}").format(path=self.output_dir))
+			self.output_label.SetToolTip(self.output_dir)
 
 		if self.create:
 			path = _("{name} (created with the model)").format(
@@ -7605,10 +7585,8 @@ class SESAssistantDialog(wx.Dialog):
 			)
 		else:
 			path = self._archive() or _("not saved yet")
-
 		self.archive_label.SetLabel(_("Archive: {path}").format(path=path))
 		self.archive_label.SetToolTip(path)
-		self.output_label.SetToolTip(self.output_dir)
 
 		### the folder can only be chosen while the archive does not exist
 		if hasattr(self, "output_button"):
@@ -9211,9 +9189,9 @@ class SESAssistantDialog(wx.Dialog):
 		wx.MessageBox(
 			_(
 				"SES Generator - Help\n\n"
-				"0. Right-click a coupled model block, the background of its "
-				"diagram, or the background of a model diagram (even empty), "
-				"and choose 'Generate SES / AI model...'.\n\n"
+				"0. To edit an existing SES, right-click its coupled model "
+				"block and choose 'Edit with SES Generator...'. To create a "
+				"new coupled model, open the model wizard.\n\n"
 				"1. Describe the family of coupled models you want to model.\n\n"
 				"2. Optionally load an ontology (OWL/RDF/XML, JSON, Turtle or "
 				"plain text). Its extracted text is sent with the request and "
@@ -9564,8 +9542,8 @@ def _append_ses_item(menu, blocks, canvas, create=False):
 def _install_canvas_menu_hook():
 	"""Add the plug-in entry to the contextual menu of a diagram.
 
-	This hook is intentionally disabled: the SES generator menu entry should
-	not appear in the diagram's context menu.
+	This hook stays disabled so diagram backgrounds do not show the general
+	Generate entry. Existing SES-bearing coupled models use ``add_ses_menu``.
 	"""
 	return False
 
@@ -9688,6 +9666,20 @@ def _install_coupled_model_selector_hook():
 	return True
 
 
+def _has_embedded_ses(block):
+	"""Return True when ``block`` has an embedded SES payload.
+
+	The SES may be attached to the block in memory or stored in its model
+	archive (ses.json).
+	"""
+	payload = getattr(block, "ses_payload", None)
+
+	if isinstance(payload, dict) and isinstance(payload.get("ses"), dict):
+		return True
+
+	archive_payload = read_ses(getattr(block, "model_path", ""))
+	return isinstance(archive_payload, dict) and isinstance(archive_payload.get("ses"), dict)
+
 def open_ses_assistant(
 	block,
 	parent=None,
@@ -9746,13 +9738,56 @@ def open_ses_assistant(
 
 
 @PluginManager.register("ADD_STATE_TRAJECTORY_MENU", "ADD_WCOMP_STRATEGY_MENU")
-def add_ses_menu(*args, **kwargs):
-	"""Add the plug-in entry to the contextual menu of a coupled model.
+def add_ses_menu(parent=None, model=None, **kwargs):
+	"""Add an SES editing command for coupled models that contain an SES."""
+	if (
+		parent is None
+		or not _plugin_enabled()
+		or not _is_container_block(model)
+		or not _has_embedded_ses(model)
+	):
+		return None
 
-	This function is intentionally disabled: the SES generator menu entry
-	should not appear in the diagram's context menu.
-	"""
-	# Menu entry is intentionally not added - hook installation is disabled
+	label = _("Edit with SES Generator...")
+
+	### both registered menu events can fire for the same model
+	menu_items = parent.GetMenuItems()
+
+	for item in menu_items:
+		if item.GetItemLabelText() == label:
+			return None
+
+	item = wx.MenuItem(
+		parent,
+		wx.NewIdRef(),
+		label,
+		_("Reopen the SES Generator with the specification embedded in this model."),
+	)
+	item.SetBitmap(load_and_resize_image("coupled.png"))
+
+	edit_index = next(
+		(index for index, menu_item in enumerate(menu_items)
+		if menu_item.GetItemLabelText() == _("Edit")),
+		None,
+	)
+
+	if edit_index is None:
+		parent.Append(item)
+	else:
+		parent.Insert(edit_index + 1, item)
+
+	canvas = _menu_canvas(parent)
+	target = canvas if canvas is not None else parent
+
+	def on_select(event, block=model, target_canvas=canvas):
+		open_ses_assistant(
+			block,
+			canvas=target_canvas,
+			position=_menu_position(target_canvas),
+		)
+
+	target.Bind(wx.EVT_MENU, on_select, id=item.GetId())
+	return item
 
 
 def Config(parent=None):
@@ -9764,8 +9799,7 @@ def Config(parent=None):
 	entry point, with no change to the DEVSimPy files. The dialog edits the
 	settings stored in ``ses_generator.cfg`` next to this module.
 	"""
-	### the persistence hook is installed when the plug-in is configured
-	### (diagram menus are not modified - SES menu entry is disabled)
+	### The context-menu callback checks the plug-in manager's enabled state.
 	_install_coupled_model_selector_hook()
 	install_ses_persistence_hook()
 
@@ -9778,11 +9812,8 @@ def Config(parent=None):
 
 
 def UnConfig():
-	"""Hide the diagram menu entry while the plug-in is disabled.
+	"""No teardown is needed; the context-menu callback checks enabled state."""
 
-	The SES generator menu entry does not appear in the diagram's context
-	menu (hook installation was intentionally disabled).
-	"""
 
 ### the coupled-model AI assistant receives its model chooser the same way
 _install_coupled_model_selector_hook()
@@ -10833,12 +10864,18 @@ def _self_test():
 		### Model archive -------------------------------------------
 		archive = os.path.join(directory, "ProductionLine.cmd")
 
+		class FakeArchivedBlock:
+			"""Stand-in for a block loaded from an SES-bearing archive."""
+
+			model_path = archive
+
 		with zipfile.ZipFile(archive, "w") as stream:
 			stream.writestr("ProductionLine.py", "# model\n")
 			stream.writestr("DEVSimPyModel.dat", b"diagram")
 
 		assert is_model_archive(archive)
 		assert read_ses(archive) is None
+		assert not _has_embedded_ses(FakeArchivedBlock())
 		assert not is_model_archive(os.path.join(directory, "missing.cmd"))
 
 		payload = build_ses_payload(
@@ -10861,6 +10898,7 @@ def _self_test():
 		assert loaded["ontology"]["text"] == "Machine"
 		assert loaded["output_dir"] == directory
 		assert loaded["version"] == SES_PAYLOAD_VERSION
+		assert _has_embedded_ses(FakeArchivedBlock())
 
 		with zipfile.ZipFile(archive, "r") as stream:
 			names = stream.namelist()
@@ -11260,6 +11298,14 @@ def _self_test():
 	assert callable(Config)
 	assert callable(UnConfig)
 
+	from Container import ContainerBlock
+
+	uninitialized_block = object.__new__(ContainerBlock)
+
+	for method in ContainerBlock.__dict__.values():
+		if inspect.isfunction(method):
+			getattr(uninitialized_block, method.__name__)
+
 	assert PluginManager.plugins["ADD_STATE_TRAJECTORY_MENU"]
 	assert any(
 		plugin is add_ses_menu for plugin in PluginManager.plugins["ADD_STATE_TRAJECTORY_MENU"]
@@ -11271,8 +11317,7 @@ def _self_test():
 	### a non coupled block is ignored by the menu hook
 	add_ses_menu(parent=None, model=None)
 
-	### the SES generator menu entry is intentionally disabled
-	# The hook returns False to prevent adding the "Generate SES / AI model..." menu item
+	### general generation entries stay out of diagram background menus
 	assert _install_canvas_menu_hook() == False
 
 	### the coupled-model AI assistant receives the model chooser
