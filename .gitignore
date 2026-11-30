@@ -96,6 +96,8 @@ local.properties
 .freebuff
 .venv/
 uv.lock
+.clinerules/
+.codegraph/
 
 #################
 # OpenCode
