@@ -445,6 +445,7 @@ def test_coupled_prompts():
 	assert 'A submodel with "inputs": 0 must never be the target' in system_prompt
 	assert "Common mistake to avoid" in system_prompt
 	assert '"generate": "behavior"' in system_prompt
+	assert '"generate": "copy"' in system_prompt
 	assert "Never bind a described behavior" in system_prompt
 
 	assert "MyCoupled" in user_prompt
@@ -567,6 +568,62 @@ def test_normalize_generated_submodels():
 	assert sink["model"] == "Sink"
 	assert sink["python_path"] is None
 	print("OK test_normalize_generated_submodels")
+
+
+def test_normalize_copy_submodel_uses_catalog_model_as_source():
+	temp_dir = tempfile.mkdtemp()
+
+	try:
+		source_path = os.path.join(temp_dir, "Queue.py")
+		with open(source_path, "w", encoding="utf-8") as source_file:
+			source_file.write("class Queue: pass\n")
+
+		structure = cs.normalize_coupled_structure(
+			{
+				"submodels": [
+					{
+						"label": "PriorityQueue",
+						"generate": "copy",
+						"model": "Queue",
+						"behavior": "orders items by priority",
+					}
+				]
+			},
+			catalog=[
+				{
+					"name": "Queue",
+					"model": "Queue",
+					"kind": "atomic",
+					"python_path": source_path,
+					"archive": "",
+				}
+			],
+		)
+
+		submodel = structure["submodels"][0]
+		assert submodel["generate"] == "copy"
+		assert submodel["model"] == "PriorityQueue"
+		assert submodel["python_path"] is None
+		assert submodel["source_model"] == "Queue"
+		assert submodel["source_archive"] == ""
+
+		renormalized = cs.normalize_coupled_structure(
+			structure,
+			catalog=[
+				{
+					"name": "Queue",
+					"model": "Queue",
+					"kind": "atomic",
+					"python_path": source_path,
+					"archive": "",
+				}
+			],
+		)
+		assert renormalized["submodels"][0]["source_model"] == "Queue"
+	finally:
+		shutil.rmtree(temp_dir, ignore_errors=True)
+
+	print("OK test_normalize_copy_submodel_uses_catalog_model_as_source")
 
 
 def test_normalize_behavior_requires_description():
@@ -734,6 +791,76 @@ def test_generate_submodel_code_uses_atomic_pipeline():
 	print("OK test_generate_submodel_code_uses_atomic_pipeline")
 
 
+def test_generate_submodel_code_adapts_catalog_source():
+	temp_dir = tempfile.mkdtemp()
+
+	try:
+		source_path = os.path.join(temp_dir, "Queue.py")
+		source_code = "class Queue:\n\tdef outputFnc(self):\n\t\treturn {}\n"
+		with open(source_path, "w", encoding="utf-8") as source_file:
+			source_file.write(source_code)
+
+		adapter = DummyAtomicAdapter()
+		submodel = {
+			"label": "PriorityQueue",
+			"generate": "copy",
+			"model": "Queue",
+			"behavior": "orders items by priority",
+		}
+
+		code = cs.generate_submodel_code(
+			submodel,
+			"CoupledAI",
+			adapter,
+			catalog=[
+				{
+					"name": "Queue",
+					"model": "Queue",
+					"kind": "atomic",
+					"python_path": source_path,
+					"archive": "",
+				}
+			],
+		)
+
+		assert code
+		assert (
+			adapter.model_jsons[0]["specifications"]["starting_source_code"]
+			== source_code
+		)
+		assert submodel["source_model"] == "Queue"
+	finally:
+		shutil.rmtree(temp_dir, ignore_errors=True)
+
+	print("OK test_generate_submodel_code_adapts_catalog_source")
+
+
+def test_read_catalog_model_source_from_archive():
+	temp_dir = tempfile.mkdtemp()
+
+	try:
+		archive_path = os.path.join(temp_dir, "Queue.amd")
+		source_code = "class Queue:\n\tpass\n"
+		with zipfile.ZipFile(archive_path, "w") as archive_file:
+			archive_file.writestr("Queue.py", source_code)
+			archive_file.writestr("DEVSimPyModel.dat", "placeholder")
+
+		source = cs._read_catalog_model_source(
+			{
+				"name": "Queue",
+				"kind": "atomic",
+				"python_path": os.path.join(archive_path, "Queue.py"),
+				"archive": archive_path,
+			}
+		)
+
+		assert source == source_code
+	finally:
+		shutil.rmtree(temp_dir, ignore_errors=True)
+
+	print("OK test_read_catalog_model_source_from_archive")
+
+
 def test_prepare_generated_submodel_writes_archive():
 	temp_dir = tempfile.mkdtemp()
 
@@ -801,6 +928,43 @@ def test_prepare_generated_submodel_renames_ai_class():
 	print("OK test_prepare_generated_submodel_renames_ai_class")
 
 
+def test_prepare_copied_submodel_preserves_library_assets():
+	temp_dir = tempfile.mkdtemp()
+
+	try:
+		source_archive = os.path.join(temp_dir, "CoupledAI_PriorityQueue.amd")
+		with zipfile.ZipFile(source_archive, "w") as archive_file:
+			archive_file.writestr("Queue.py", "class Queue: pass\n")
+			archive_file.writestr("queue_config.json", '{"capacity": 10}')
+			archive_file.writestr("DEVSimPyModel.dat", "source diagram")
+
+		submodel = {
+			"label": "PriorityQueue",
+			"generate": "copy",
+			"source_archive": source_archive,
+			"code": "class PriorityQueue: pass\n",
+		}
+
+		archive, entry, _ = cs._prepare_generated_submodel(
+			submodel, temp_dir, "CoupledAI"
+		)
+
+		assert os.path.abspath(archive) != os.path.abspath(source_archive)
+		with zipfile.ZipFile(source_archive) as library_archive:
+			assert "Queue.py" in library_archive.namelist()
+
+		with zipfile.ZipFile(archive) as generated_archive:
+			assert entry in generated_archive.namelist()
+			assert "queue_config.json" in generated_archive.namelist()
+			assert generated_archive.read("queue_config.json") == b'{"capacity": 10}'
+			assert generated_archive.read("DEVSimPyModel.dat") == b"Call SaveFile method first!"
+			assert "Queue.py" not in generated_archive.namelist()
+	finally:
+		shutil.rmtree(temp_dir, ignore_errors=True)
+
+	print("OK test_prepare_copied_submodel_preserves_library_assets")
+
+
 ### Diagram application guards -----------------------------------------
 def test_apply_rejects_non_dict():
 	expect_error(cs.apply_coupled_structure, object(), None)
@@ -835,6 +999,7 @@ if __name__ == "__main__":
 	test_coupled_structure_only_prompts()
 	test_coupled_revision_prompt()
 	test_normalize_generated_submodels()
+	test_normalize_copy_submodel_uses_catalog_model_as_source()
 	test_normalize_behavior_requires_description()
 	test_normalize_rejects_unknown_generate_mode()
 	test_normalize_accepts_generated_code()
@@ -845,8 +1010,11 @@ if __name__ == "__main__":
 	test_generated_submodel_class_name()
 	test_atomic_submodel_prompt()
 	test_generate_submodel_code_uses_atomic_pipeline()
+	test_generate_submodel_code_adapts_catalog_source()
+	test_read_catalog_model_source_from_archive()
 	test_prepare_generated_submodel_writes_archive()
 	test_prepare_generated_submodel_renames_ai_class()
+	test_prepare_copied_submodel_preserves_library_assets()
 	test_apply_rejects_non_dict()
 
 	print("\nAll tests passed!")

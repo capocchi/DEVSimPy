@@ -366,6 +366,10 @@ class DevsAIAdapter(ABC):
 		{self.base_prompt}
 
 		Use the 'specification' dictionary for basic informations on the model.
+		If 'starting_source_code' is present in the specification, use that
+		library model as the starting point and adapt its implementation to the
+		requested behavior. Reuse relevant state and logic, but do not copy
+		unrelated behavior verbatim.
 		The user will tell you which function to generate, and will give you indications to follow. Only output code for the function asked, without any textual explanations.
 
 		Focus only on what is asked of you, ignore information unrelated to the model's specifications or the specific function needed. If the class has already been defined, there's no need to define it a second time.

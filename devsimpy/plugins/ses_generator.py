@@ -4010,8 +4010,9 @@ def generate_missing_submodel_code(
 	stop_event=None,
 	progress=None,
 	errors=None,
+	catalog=None,
 ):
-	"""Generate the atomic source of the ``behavior`` submodels.
+	"""Generate atomic sources for ``behavior`` and ``copy`` submodels.
 
 	The generated source is stored in ``submodel["code"]``. A submodel whose
 	generation fails is downgraded to an empty ``stub`` model and the error is
@@ -4028,7 +4029,7 @@ def generate_missing_submodel_code(
 		if not isinstance(submodel, dict):
 			continue
 
-		if _submodel_generate_mode(submodel) != "behavior":
+		if _submodel_generate_mode(submodel) not in ("behavior", "copy"):
 			continue
 
 		### a submodel that already carries code needs no generation
@@ -4061,6 +4062,7 @@ def generate_missing_submodel_code(
 				adapter,
 				on_token=on_token,
 				stop_event=stop_event,
+				catalog=catalog,
 			)
 		except Exception as error:
 			_log(f"Atomic model '{label}' generation failed: {error}")
@@ -4082,7 +4084,7 @@ def generate_missing_submodel_code(
 
 
 def downgrade_behavior_submodels(structure):
-	"""Turn the code-less ``behavior`` submodels into empty stubs.
+	"""Turn code-less ``behavior`` and ``copy`` submodels into empty stubs.
 
 	Used when the atomic model code generation is disabled: the submodel
 	still exists in the diagram, as an empty atomic model with its ports.
@@ -4094,7 +4096,7 @@ def downgrade_behavior_submodels(structure):
 		if not isinstance(submodel, dict):
 			continue
 
-		if _submodel_generate_mode(submodel) != "behavior":
+		if _submodel_generate_mode(submodel) not in ("behavior", "copy"):
 			continue
 
 		if str(submodel.get("code") or "").strip():
@@ -8920,6 +8922,7 @@ class SESAssistantDialog(wx.Dialog):
 						stop_event=self._stop_event,
 						progress=progress,
 						errors=errors,
+						catalog=catalog,
 					)
 				else:
 					downgrade_behavior_submodels(structure)
@@ -11212,6 +11215,7 @@ def _self_test():
 				"behavior": "does B",
 				"code": "class B: pass\n",
 			},
+			{"label": "C", "generate": "copy", "behavior": "does C"},
 		],
 	}
 
@@ -11219,9 +11223,11 @@ def _self_test():
 
 	assert structure["submodels"][0]["generate"] == "stub"
 	assert structure["submodels"][1]["generate"] == "behavior"
+	assert structure["submodels"][2]["generate"] == "stub"
 
 	### the generate mode aliases are honoured
 	assert _submodel_generate_mode({"generate": "AI"}) == "behavior"
+	assert _submodel_generate_mode({"generate": "copy"}) == "copy"
 	assert _submodel_generate_mode({"generate": "EMPTY"}) == "stub"
 	assert _submodel_generate_mode({}) == "existing"
 
@@ -11231,11 +11237,13 @@ def _self_test():
 
 		def __init__(self, code):
 			self.code = code
+			self.model_jsons = []
 
 		def generate_model_json(self, prompt, on_token=None, stop_event=None):
 			return {"specifications": {"model_name": "Ignored"}}
 
 		def generate_model_code(self, model_json, on_token=None, stop_event=None):
+			self.model_jsons.append(model_json)
 			if isinstance(self.code, Exception):
 				raise self.code
 			return self.code
@@ -11255,6 +11263,49 @@ def _self_test():
 	assert generated["submodels"][0]["code"] == "class Gen: pass\n"
 	assert generated["submodels"][0]["generate"] == "behavior"
 	assert "code" not in generated["submodels"][1]
+
+	with tempfile.TemporaryDirectory() as directory:
+		source_path = os.path.join(directory, "Queue.py")
+		source_code = "class Queue:\n\tpass\n"
+		with open(source_path, "w", encoding="utf-8") as source_file:
+			source_file.write(source_code)
+
+		copied = {
+			"name": "Coupled",
+			"submodels": [
+				{
+					"label": "PriorityQueue",
+					"generate": "copy",
+					"model": "Queue",
+					"behavior": "orders items by priority",
+				}
+			],
+		}
+		from CoupledStructure import normalize_coupled_structure
+
+		copy_catalog = [
+			{
+				"name": "Queue",
+				"model": "Queue",
+				"kind": "atomic",
+				"python_path": source_path,
+				"archive": "",
+			}
+		]
+		copied = normalize_coupled_structure(copied, catalog=copy_catalog)
+		copy_adapter = FakeCodeAdapter("class PriorityQueue: pass\n")
+		generate_missing_submodel_code(
+			copied,
+			copy_adapter,
+			catalog=copy_catalog,
+		)
+
+		assert copied["submodels"][0]["generate"] == "copy"
+		assert copied["submodels"][0]["code"] == "class PriorityQueue: pass\n"
+		assert (
+			copy_adapter.model_jsons[0]["specifications"]["starting_source_code"]
+			== source_code
+		)
 
 	### no code (stopped generation) falls back to an empty model
 	stopped = behavior_structure()

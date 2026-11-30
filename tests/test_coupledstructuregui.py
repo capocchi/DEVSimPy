@@ -359,6 +359,88 @@ def run_checks():
 		else:
 			check("generated model instantiates", True)
 
+		copy_source_archive = os.path.join(
+			temp_dir,
+			"CopyCoupled_QueueCopy.amd",
+		)
+		copy_source_code = cs.stub_atomic_code("ExistingQueue", 1, 1)
+		with zipfile.ZipFile(copy_source_archive, "w") as archive:
+			archive.writestr("ExistingQueue.py", copy_source_code)
+			archive.writestr("queue_config.json", '{"capacity": 10}')
+			archive.writestr("DEVSimPyModel.dat", "source diagram")
+
+		copy_catalog = [
+			{
+				"name": "ExistingQueue",
+				"model": "ExistingQueue",
+				"kind": "atomic",
+				"python_path": os.path.join(
+					copy_source_archive,
+					"ExistingQueue.py",
+				),
+				"archive": copy_source_archive,
+				"inputs": 1,
+				"outputs": 1,
+			}
+		]
+		copy_code = cs.stub_atomic_code("QueueCopy", 1, 1)
+		copy_structure = cs.normalize_coupled_structure(
+			{
+				"name": "CopyCoupled",
+				"inputs": 0,
+				"outputs": 0,
+				"submodels": [
+					{
+						"label": "QueueCopy",
+						"generate": "copy",
+						"model": "ExistingQueue",
+						"behavior": "orders items by priority",
+						"code": copy_code,
+					}
+				],
+				"connections": [],
+			},
+			catalog=copy_catalog,
+		)
+		copy_block = make_container("CopyCoupled", 0, 0)
+		copy_block.model_path = os.path.join(temp_dir, "CopyCoupled.cmd")
+
+		copy_counts = cs.apply_coupled_structure(copy_block, copy_structure)
+		copy_archive = os.path.join(
+			temp_dir,
+			"CopyCoupled_QueueCopy_copy.amd",
+		)
+		check("copy submodel apply counts", copy_counts == (1, 0), copy_counts)
+		check("library source archive preserved", os.path.exists(copy_source_archive))
+		check("copy submodel archive created", os.path.exists(copy_archive))
+
+		with zipfile.ZipFile(copy_source_archive) as source_archive:
+			check(
+				"library source code preserved",
+				source_archive.read("ExistingQueue.py").decode("utf-8")
+				== copy_source_code,
+			)
+
+		with zipfile.ZipFile(copy_archive) as copied_archive:
+			copy_names = copied_archive.namelist()
+			copy_model_code = copied_archive.read(
+				"CopyCoupled_QueueCopy_copy.py"
+			).decode("utf-8")
+			check(
+				"copy retains library assets",
+				copied_archive.read("queue_config.json") == b'{"capacity": 10}',
+			)
+			check(
+				"copy contains adapted model code",
+				"class QueueCopy(DomainBehavior)" in copy_model_code,
+			)
+			check(
+				"copy archive has its own diagram data",
+				"DEVSimPyModel.dat" in copy_names
+				and copied_archive.read("DEVSimPyModel.dat")
+				!= b"source diagram",
+			)
+
 	finally:
 		shutil.rmtree(temp_dir, ignore_errors=True)
 
