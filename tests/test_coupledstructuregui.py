@@ -23,11 +23,22 @@ import sys
 import tempfile
 import zipfile
 
+PLUGIN_DIR = os.path.join(
+	os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+	"devsimpy",
+	"plugins",
+)
+if PLUGIN_DIR not in sys.path:
+	sys.path.insert(0, PLUGIN_DIR)
+
 ### ApplicationController appends devsimpy/ to sys.path and updates builtins
 from ApplicationController import TestApp
 
+import wx
 import Container  # type: ignore
 import CoupledStructure as cs
+import Menu
+import ses_generator
 
 MODEL_TEMPLATE = '''# -*- coding: utf-8 -*-
 
@@ -168,6 +179,76 @@ def run_checks():
 		labels = {b.label for b in blocks}
 		check("submodel labels", labels == {"Src", "Snk"}, labels)
 
+		label_block = Container.Block("inToken_Generator")
+		dc = wx.MemoryDC()
+		dc.SelectObject(wx.Bitmap(200, 150))
+		label_block.draw(dc)
+		label_width, _ = dc.GetTextExtent(label_block.label)
+		check(
+			"long generated label fits its block",
+			label_width <= label_block.x[1] - label_block.x[0] - 25,
+			(label_width, label_block.x[1] - label_block.x[0]),
+		)
+		dc.SelectObject(wx.NullBitmap)
+
+		menu_block = Container.ContainerBlock("WithSES")
+		menu_block.model_path = ""
+		menu_block.ses_payload = {"ses": {"name": "WithSES"}}
+
+		class MenuCanvas:
+			def __init__(self):
+				self.bindings = {}
+
+			def GetDiagram(self):
+				return self
+
+			def GetShapeList(self):
+				return []
+
+			def Bind(self, event_type, handler, id=None):
+				self.bindings[id] = handler
+
+			def __getattr__(self, name):
+				return lambda *args, **kwargs: None
+
+		class MenuEvent:
+			def __init__(self, event_canvas):
+				self.event_canvas = event_canvas
+
+			def GetEventObject(self):
+				return self.event_canvas
+
+		menu_canvas = MenuCanvas()
+		menu = Menu.ShapePopupMenu(menu_block, MenuEvent(menu_canvas))
+		was_disabled = ses_generator.PLUGIN_NAME in ses_generator.PluginManager.disabled_plugin
+		if was_disabled:
+			ses_generator.PluginManager.disabled_plugin.remove(ses_generator.PLUGIN_NAME)
+		try:
+			ses_generator.add_ses_menu(menu, menu_block)
+		finally:
+			if was_disabled:
+				ses_generator.PluginManager.disabled_plugin.append(ses_generator.PLUGIN_NAME)
+
+		edit_items = [
+			item for item in menu.GetMenuItems()
+			if item.GetItemLabelText() == "Edit"
+		]
+		submenu_labels = [
+			item.GetItemLabelText()
+			for item in edit_items[0].GetSubMenu().GetMenuItems()
+		] if edit_items else []
+		check(
+			"coupled Edit menu has Model and From SES choices",
+			len(edit_items) == 1 and submenu_labels == ["Model", "From SES"],
+			([item.GetItemLabelText() for item in menu.GetMenuItems()], submenu_labels),
+		)
+		model_item = edit_items[0].GetSubMenu().GetMenuItems()[0]
+		check(
+			"coupled Model choice opens model editor",
+			menu_canvas.bindings.get(model_item.GetId()) == menu_block.OnEditor,
+		)
+		menu.Destroy()
+
 		input_port = next(s for s in shapes if isinstance(s, Container.iPort))
 		output_port = next(s for s in shapes if isinstance(s, Container.oPort))
 
@@ -277,6 +358,88 @@ def run_checks():
 			check("generated model instantiates", False, error)
 		else:
 			check("generated model instantiates", True)
+
+		copy_source_archive = os.path.join(
+			temp_dir,
+			"CopyCoupled_QueueCopy.amd",
+		)
+		copy_source_code = cs.stub_atomic_code("ExistingQueue", 1, 1)
+		with zipfile.ZipFile(copy_source_archive, "w") as archive:
+			archive.writestr("ExistingQueue.py", copy_source_code)
+			archive.writestr("queue_config.json", '{"capacity": 10}')
+			archive.writestr("DEVSimPyModel.dat", "source diagram")
+
+		copy_catalog = [
+			{
+				"name": "ExistingQueue",
+				"model": "ExistingQueue",
+				"kind": "atomic",
+				"python_path": os.path.join(
+					copy_source_archive,
+					"ExistingQueue.py",
+				),
+				"archive": copy_source_archive,
+				"inputs": 1,
+				"outputs": 1,
+			}
+		]
+		copy_code = cs.stub_atomic_code("QueueCopy", 1, 1)
+		copy_structure = cs.normalize_coupled_structure(
+			{
+				"name": "CopyCoupled",
+				"inputs": 0,
+				"outputs": 0,
+				"submodels": [
+					{
+						"label": "QueueCopy",
+						"generate": "copy",
+						"model": "ExistingQueue",
+						"behavior": "orders items by priority",
+						"code": copy_code,
+					}
+				],
+				"connections": [],
+			},
+			catalog=copy_catalog,
+		)
+		copy_block = make_container("CopyCoupled", 0, 0)
+		copy_block.model_path = os.path.join(temp_dir, "CopyCoupled.cmd")
+
+		copy_counts = cs.apply_coupled_structure(copy_block, copy_structure)
+		copy_archive = os.path.join(
+			temp_dir,
+			"CopyCoupled_QueueCopy_copy.amd",
+		)
+		check("copy submodel apply counts", copy_counts == (1, 0), copy_counts)
+		check("library source archive preserved", os.path.exists(copy_source_archive))
+		check("copy submodel archive created", os.path.exists(copy_archive))
+
+		with zipfile.ZipFile(copy_source_archive) as source_archive:
+			check(
+				"library source code preserved",
+				source_archive.read("ExistingQueue.py").decode("utf-8")
+				== copy_source_code,
+			)
+
+		with zipfile.ZipFile(copy_archive) as copied_archive:
+			copy_names = copied_archive.namelist()
+			copy_model_code = copied_archive.read(
+				"CopyCoupled_QueueCopy_copy.py"
+			).decode("utf-8")
+			check(
+				"copy retains library assets",
+				copied_archive.read("queue_config.json") == b'{"capacity": 10}',
+			)
+			check(
+				"copy contains adapted model code",
+				"class QueueCopy(DomainBehavior)" in copy_model_code,
+			)
+			check(
+				"copy archive has its own diagram data",
+				"DEVSimPyModel.dat" in copy_names
+				and copied_archive.read("DEVSimPyModel.dat")
+				!= b"source diagram",
+			)
 
 	finally:
 		shutil.rmtree(temp_dir, ignore_errors=True)

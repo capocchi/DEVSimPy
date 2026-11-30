@@ -63,9 +63,10 @@ MAX_CATALOG_SIZE = 200
 
 ### How a submodel is obtained:
 ### - "existing": bind an existing catalog model (default);
+### - "copy": adapt an atomic catalog model with similar behavior;
 ### - "behavior": generate the atomic model from a behavior description;
 ### - "stub": generate an empty atomic model with the declared ports.
-GENERATE_MODES = frozenset(("existing", "behavior", "stub"))
+GENERATE_MODES = frozenset(("existing", "copy", "behavior", "stub"))
 
 GENERATE_ALIASES = {
 	"": "existing",
@@ -90,11 +91,231 @@ class CoupledStructureError(ValueError):
 	"""Raised when a coupled model structure is invalid."""
 
 
+class TruncatedJSONError(CoupledStructureError):
+	"""Raised when the AI answer stops before the end of the JSON object."""
+
+
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
 #
 # JSON helpers
 #
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
+
+### escapes accepted by the JSON grammar after a backslash
+JSON_ESCAPES = frozenset('"\\/bfnrtu')
+
+### Python literals that small models write instead of JSON values
+JSON_LITERALS = (("True", "true"), ("False", "false"), ("None", "null"))
+
+### characters that may follow the closing quote of a JSON string
+JSON_STRING_FOLLOWERS = frozenset(":,}]")
+
+### opening quote -> closing quote (curly quotes included)
+JSON_QUOTE_PAIRS = {
+	'"': '"',
+	"\u201c": "\u201d",
+	"\u201d": "\u201d",
+	"'": "'",
+	"\u2018": "\u2019",
+	"\u2019": "\u2019",
+}
+
+
+def _strip_code_fences(text):
+	"""Return ``text`` without the markdown fences around a JSON answer."""
+	if not text.startswith("```"):
+		return text
+
+	lines = [line for line in text.splitlines() if not line.strip().startswith("```")]
+
+	return "\n".join(lines).strip()
+
+
+def _next_significant(text, index):
+	"""Return the index of the next non-space, non-comment character."""
+	length = len(text)
+
+	while index < length:
+		char = text[index]
+
+		if char.isspace():
+			index += 1
+			continue
+
+		if char == "/" and index + 1 < length:
+			if text[index + 1] == "/":
+				index += 2
+				while index < length and text[index] not in "\r\n":
+					index += 1
+				continue
+
+			if text[index + 1] == "*":
+				index += 2
+				while index + 1 < length and not (
+					text[index] == "*" and text[index + 1] == "/"
+				):
+					index += 1
+				index += 2
+				continue
+
+		return index
+
+	return length
+
+
+def _remove_trailing_commas(text):
+	"""Return ``text`` without the commas that precede a closing brace or bracket."""
+	output = []
+	index = 0
+	length = len(text)
+	in_string = False
+	escaped = False
+
+	while index < length:
+		char = text[index]
+
+		if in_string:
+			if escaped:
+				escaped = False
+			elif char == "\\":
+				escaped = True
+			elif char == '"':
+				in_string = False
+		elif char == '"':
+			in_string = True
+		elif char == ",":
+			following = _next_significant(text, index + 1)
+
+			if following < length and text[following] in "}]":
+				index += 1
+				continue
+
+		output.append(char)
+		index += 1
+
+	return "".join(output)
+
+
+def _repair_json_text(text):
+	"""Return ``text`` with the usual defects of a generated JSON object fixed.
+
+	The repair is purely lexical: markdown fences, comments, trailing commas,
+	Python literals (``True``, ``False``, ``None``), single-quoted strings,
+	raw control characters inside strings, unescaped inner quotes, curly
+	quotes and stray backslashes are corrected. The structure is never
+	changed. The returned flag tells whether the answer is truncated.
+	"""
+	output = []
+	index = 0
+	length = len(text)
+	quote = ""
+	closing_quote = ""
+	escaped = False
+	depth = 0
+
+	while index < length:
+		char = text[index]
+
+		if not quote:
+			### comments are dropped
+			if char == "/" and index + 1 < length:
+				if text[index + 1] == "/":
+					index += 2
+					while index < length and text[index] not in "\r\n":
+						index += 1
+					continue
+
+				if text[index + 1] == "*":
+					index += 2
+					while index + 1 < length and not (
+						text[index] == "*" and text[index + 1] == "/"
+					):
+						index += 1
+					index += 2
+					continue
+
+			### Python literals are replaced by their JSON spelling
+			for literal, replacement in JSON_LITERALS:
+				if text.startswith(literal, index):
+					end = index + len(literal)
+
+					if end >= length or not (text[end].isalnum() or text[end] == "_"):
+						output.append(replacement)
+						index = end
+						break
+			else:
+				if char in JSON_QUOTE_PAIRS:
+					quote = char
+					closing_quote = JSON_QUOTE_PAIRS[char]
+					output.append('"')
+				else:
+					if char in "{[":
+						depth += 1
+					elif char in "}]":
+						depth = max(0, depth - 1)
+
+					output.append(char)
+
+				index += 1
+
+			continue
+
+		### inside a string
+		if escaped:
+			if char == closing_quote and quote != '"':
+				output.append(char)
+			elif char == '"':
+				output.append('\\"')
+			elif char in JSON_ESCAPES:
+				output.append("\\" + char)
+			else:
+				output.append("\\\\" + char)
+
+			escaped = False
+			index += 1
+			continue
+
+		if char == "\\":
+			escaped = True
+			index += 1
+			continue
+
+		if char == closing_quote:
+			### a double quote only closes the string when a JSON delimiter
+			### follows it: an inner quote of a description is escaped
+			if quote == '"':
+				following = _next_significant(text, index + 1)
+
+				if following < length and text[following] not in JSON_STRING_FOLLOWERS:
+					output.append('\\"')
+					index += 1
+					continue
+
+			output.append('"')
+			quote = ""
+			closing_quote = ""
+			index += 1
+			continue
+
+		if quote != '"' and char == '"':
+			output.append('\\"')
+		elif char == "\n":
+			output.append("\\n")
+		elif char == "\r":
+			output.append("\\r")
+		elif char == "\t":
+			output.append("\\t")
+		elif ord(char) < 0x20:
+			output.append(f"\\u{ord(char):04x}")
+		else:
+			output.append(char)
+
+		index += 1
+
+	truncated = bool(quote) or depth > 0
+	repaired = "".join(output)
+
+	return _remove_trailing_commas(repaired), truncated
 
 
 def parse_json_object(raw):
@@ -102,28 +323,40 @@ def parse_json_object(raw):
 
 	Providers often wrap JSON in markdown fences or add a short sentence
 	around it, so the outermost braces are used when a direct parse fails.
+	Small local models also return JSON that is only slightly broken (trailing
+	commas, comments, Python literals, single quotes, unescaped quotes or raw
+	newlines): those defects are repaired locally before the answer is
+	rejected, which avoids a whole repair round-trip with the model.
 	"""
 	if not isinstance(raw, str) or not raw.strip():
 		raise CoupledStructureError("The AI response is empty.")
 
-	text = raw.strip()
-
-	if text.startswith("```"):
-		lines = [line for line in text.splitlines() if not line.strip().startswith("```")]
-		text = "\n".join(lines).strip()
+	text = _strip_code_fences(raw.strip().lstrip("\ufeff"))
 
 	try:
 		data = json.loads(text)
 	except json.JSONDecodeError:
+		data = None
+
+	if data is None:
 		start = text.find("{")
 		end = text.rfind("}")
-		if start < 0 or end <= start:
-			raise CoupledStructureError(
-				"The AI response does not contain a JSON object."
-			) from None
+
+		if start < 0:
+			raise CoupledStructureError("The AI response does not contain a JSON object.")
+
+		candidate = text[start : end + 1] if end > start else text[start:]
+		repaired, truncated = _repair_json_text(candidate)
+
 		try:
-			data = json.loads(text[start : end + 1])
+			data = json.loads(repaired)
 		except json.JSONDecodeError as error:
+			if truncated:
+				raise TruncatedJSONError(
+					"The AI response was cut off before the end of the JSON "
+					"object: the answer is incomplete."
+				) from error
+
 			raise CoupledStructureError(
 				f"The AI response is not valid JSON: {error}"
 			) from error
@@ -329,6 +562,18 @@ def atomic_submodel_prompt(submodel, coupled_name):
 		lines.append("Behavior to implement:")
 		lines.append(behavior)
 
+	if _normalize_generate_mode(submodel) == "copy":
+		source_model = str(
+			submodel.get("source_model") or submodel.get("model") or ""
+		).strip()
+		if source_model:
+			lines.append("")
+			lines.append(
+				f"A similar library model, '{source_model}', is provided as "
+				"starting source. Adapt its code to implement the requested "
+				"behavior."
+			)
+
 	lines.append("")
 	lines.append(
 		f"Naming rule: the class must inherit from DomainBehavior and must be "
@@ -354,12 +599,33 @@ def generate_submodel_code(
 	adapter,
 	on_token=None,
 	stop_event=None,
+	catalog=None,
 ):
-	"""Generate the atomic source of a ``behavior`` submodel.
+	"""Generate atomic source for a ``behavior`` or ``copy`` submodel.
 
 	The adapter is used twice, exactly like the atomic-model wizard: once to
 	obtain the model specification (JSON) and once to generate the code.
 	"""
+	generate_mode = _normalize_generate_mode(submodel)
+	source_entry = None
+	source_code = None
+	if generate_mode == "copy":
+		source_reference = submodel.get("source_model") or submodel.get("model")
+		source_entry = _resolve_model_reference(
+			source_reference,
+			_catalog_index(catalog),
+		)
+		if source_entry.get("kind") != "atomic":
+			raise CoupledStructureError(
+				f"Cannot copy non-atomic model '{source_reference}'."
+			)
+
+		source_code = _read_catalog_model_source(source_entry)
+		submodel["source_model"] = (
+			source_entry.get("model") or source_entry.get("name")
+		)
+		submodel["source_archive"] = source_entry.get("archive", "")
+
 	model_json = adapter.generate_model_json(
 		atomic_submodel_prompt(submodel, coupled_name),
 		on_token=on_token,
@@ -371,6 +637,13 @@ def generate_submodel_code(
 
 	if not isinstance(model_json, dict):
 		raise TypeError(str(model_json))
+
+	if source_code is not None:
+		specifications = model_json.get("specifications")
+		if not isinstance(specifications, dict):
+			raise TypeError("The generated model specification must be a dict.")
+
+		specifications["starting_source_code"] = source_code
 
 	### The generated class must be named like its code block. Force the
 	### model name used by the code generator instead of trusting the LLM.
@@ -571,7 +844,11 @@ def coupled_system_prompt(catalog=None, generate_atomic_code=True):
 	if generate_atomic_code:
 		generate_rules = """2. Every submodel must declare how it is obtained with "generate":
    - "existing" (default): "model" must be one of the catalog names above.
-     Use it when a catalog model already implements the requested behavior.
+     Use it when a catalog model already implements the requested behavior
+     exactly; it remains a direct reference to the library model.
+   - "copy": "model" must be a similar atomic catalog model. Include a
+     precise "behavior" description; the wizard copies its source and adapts
+     it to the requested behavior without modifying the library model.
    - "behavior": the submodel does not exist in the catalog but its behavior
      is described in the request. Provide a precise "behavior" description
      (inputs, outputs, state, timing, message content). Do not provide a
@@ -579,9 +856,10 @@ def coupled_system_prompt(catalog=None, generate_atomic_code=True):
      "behavior".
    - "stub": the submodel does not exist and no behavior is described.
      The wizard creates an empty atomic model with the declared ports.
-3. Never bind a described behavior to an unrelated catalog model. When the
-   request describes what a submodel does and no catalog model does exactly
-   that, use "generate": "behavior" instead of the closest catalog model.
+3. Never bind a described behavior to an unrelated catalog model. If a
+   catalog model has similar logic but needs changes, use
+   "generate": "copy" and provide that model name plus a precise "behavior"
+   description. When no catalog model is similar, use "generate": "behavior".
    Only use "stub" when the request gives no behavior at all."""
 		generate_example = """Another mistake to avoid: the request describes a "Formatter" that converts
 tokens, but the catalog only contains an unrelated "Converter". Do not use
@@ -605,7 +883,7 @@ tokens, but the catalog only contains an unrelated "Converter". Do not use
      an empty atomic model with the declared ports and the user writes its
      behavior later.
    Atomic model code generation is disabled for this request: never use
-   "generate": "behavior".
+   "generate": "behavior" or "generate": "copy".
 3. Never bind a described behavior to an unrelated catalog model. When the
    request describes what a submodel does and no catalog model does exactly
    that, use "generate": "stub" so an empty atomic model with the declared
@@ -744,8 +1022,8 @@ def coupled_user_prompt(
 		lines.append(
 			"Return the structure only: do not generate or describe the code "
 			'of the atomic models. Use "generate": "stub" for submodels that '
-			"are not in the available models, so empty atomic models with the "
-			"declared ports are created."
+			"are not exact matches in the available models, so empty atomic "
+			"models with the declared ports are created."
 		)
 
 	if revision:
@@ -823,6 +1101,26 @@ def _resolve_model_reference(reference, catalog_index):
 		f"Unknown model '{text}'. Use one of the catalog models: "
 		f"{_suggestions(text, catalog_index)}."
 	)
+
+
+def _read_catalog_model_source(entry):
+	"""Read the Python source of an atomic catalog entry."""
+	archive = str(entry.get("archive") or "")
+	if archive.lower().endswith(".amd"):
+		import ZipManager
+
+		python_entry = ZipManager.getPythonModelFileName(archive)
+		with zipfile.ZipFile(archive, "r") as source_archive:
+			return source_archive.read(python_entry).decode("utf-8", errors="replace")
+
+	python_path = str(entry.get("python_path") or "")
+	if not python_path:
+		raise CoupledStructureError(
+			f"Catalog model '{entry.get('name')}' has no Python source."
+		)
+
+	with open(python_path, "r", encoding="utf-8", errors="replace") as source_file:
+		return source_file.read()
 
 
 def _suggestions(reference, catalog_index):
@@ -997,6 +1295,8 @@ def normalize_coupled_structure(
 			("model", "class", "python_file", "model_name", "type"),
 		)
 		generate_mode = _normalize_generate_mode(raw_submodel)
+		if generate_mode == "copy":
+			reference = raw_submodel.get("source_model") or reference
 		behavior = str(
 			_first_value(
 				raw_submodel,
@@ -1014,8 +1314,33 @@ def normalize_coupled_structure(
 			or ""
 		).strip()
 
-		if generate_mode == "existing":
+		source_model = None
+		source_archive = ""
+
+		if generate_mode in ("existing", "copy"):
 			entry = _resolve_model_reference(reference, catalog_index)
+			if generate_mode == "copy":
+				if entry.get("kind") != "atomic":
+					raise CoupledStructureError(
+						f"Cannot copy non-atomic model '{reference}'."
+					)
+
+				if not behavior and not code:
+					raise CoupledStructureError(
+						f"Submodel '{label}' uses generate 'copy' but has no "
+						'"behavior" description or "code".'
+					)
+
+				source_model = entry.get("model") or entry.get("name")
+				source_archive = entry.get("archive", "")
+				entry = {
+					"model": _sanitize_identifier(label),
+					"python_path": None,
+					"archive": "",
+					"kind": "atomic",
+					"inputs": entry.get("inputs", 1),
+					"outputs": entry.get("outputs", 1),
+				}
 		else:
 			### A generated submodel must not be bound to a catalog model:
 			### the wizard materialises it as a real atomic archive.
@@ -1084,6 +1409,14 @@ def normalize_coupled_structure(
 			"x": x,
 			"y": y,
 		}
+
+		if generate_mode == "copy":
+			submodel.update(
+				{
+					"source_model": source_model,
+					"source_archive": source_archive,
+				}
+			)
 
 		submodels.append(submodel)
 		labels[label.lower()] = submodel
@@ -1182,17 +1515,40 @@ def normalize_coupled_structure(
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
 
 
-def _write_generated_archive(archive, python_entry, code, block=None):
+def _write_generated_archive(
+	archive,
+	python_entry,
+	code,
+	block=None,
+	source_archive=None,
+):
 	"""Write a generated atomic archive.
 
 	When ``block`` is given, its diagram attributes are pickled into
 	``DEVSimPyModel.dat`` so the generated ``.amd`` can be loaded later as a
-	normal library model. Otherwise a placeholder is written.
+	normal library model. Otherwise a placeholder is written. Non-code
+	assets from ``source_archive`` are carried into the copy.
 	"""
 	directory = os.path.dirname(archive)
 
 	if directory:
 		os.makedirs(directory, exist_ok=True)
+
+	preserved_files = []
+	source_python_entry = None
+	if source_archive:
+		import ZipManager
+
+		source_python_entry = ZipManager.getPythonModelFileName(source_archive)
+		with zipfile.ZipFile(source_archive, "r") as source_zip:
+			for info in source_zip.infolist():
+				if info.is_dir() or info.filename in (
+					source_python_entry,
+					"DEVSimPyModel.dat",
+					python_entry,
+				):
+					continue
+				preserved_files.append((info, source_zip.read(info.filename)))
 
 	if block is None:
 		payload = b"Call SaveFile method first!"
@@ -1205,6 +1561,8 @@ def _write_generated_archive(archive, python_entry, code, block=None):
 		)
 
 	with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+		for info, data in preserved_files:
+			zf.writestr(info, data)
 		zf.writestr(python_entry, code)
 		zf.writestr("DEVSimPyModel.dat", payload)
 
@@ -1225,6 +1583,17 @@ def _prepare_generated_submodel(submodel, base_dir, coupled_stem):
 	label = submodel["label"]
 	class_name = generated_submodel_class_name(label)
 	archive_name = generated_submodel_name(coupled_stem, label)
+	source_archive = ""
+	if submodel.get("generate") == "copy":
+		source_archive = str(submodel.get("source_archive") or "")
+	generated_archive = os.path.normcase(
+		os.path.abspath(os.path.join(base_dir, f"{archive_name}.amd"))
+	)
+	source_archive_path = (
+		os.path.normcase(os.path.abspath(source_archive)) if source_archive else ""
+	)
+	if source_archive_path and source_archive_path == generated_archive:
+		archive_name = f"{archive_name}_copy"
 	python_entry = f"{archive_name}.py"
 	archive = os.path.join(base_dir, f"{archive_name}.amd")
 
@@ -1248,7 +1617,12 @@ def _prepare_generated_submodel(submodel, base_dir, coupled_stem):
 			f"Submodel '{label}' generated code is not valid Python: {error}"
 		) from error
 
-	_write_generated_archive(archive, python_entry, code)
+	_write_generated_archive(
+		archive,
+		python_entry,
+		code,
+		source_archive=source_archive,
+	)
 
 	submodel["python_path"] = os.path.join(archive, python_entry)
 	submodel["archive"] = archive
@@ -1372,7 +1746,7 @@ def apply_coupled_structure(container_block, structure):
 	for submodel in structure.get("submodels") or []:
 		generated = None
 
-		if submodel.get("generate") in ("behavior", "stub"):
+		if submodel.get("generate") in ("behavior", "copy", "stub"):
 			generated = _prepare_generated_submodel(
 				submodel,
 				base_dir,
@@ -1384,7 +1758,17 @@ def apply_coupled_structure(container_block, structure):
 		### replace the placeholder .dat by the real pickled diagram data
 		if generated:
 			archive, python_entry, code = generated
-			_write_generated_archive(archive, python_entry, code, block)
+			_write_generated_archive(
+				archive,
+				python_entry,
+				code,
+				block,
+				source_archive=(
+					submodel.get("source_archive")
+					if submodel.get("generate") == "copy"
+					else None
+				),
+			)
 
 		if hasattr(block, "move"):
 			block.move(float(submodel.get("x", DEFAULT_X)), float(submodel.get("y", DEFAULT_Y)))

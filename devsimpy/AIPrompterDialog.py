@@ -1156,10 +1156,9 @@ class AIPrompterDialog(wx.Dialog):
 	def _skip_coupled_submodel_code(self, structure):
 		"""Keep the structure only: no atomic model code is generated.
 
-		Submodels that ask for a generated behavior and do not carry code yet
-		become ``stub`` submodels, so the wizard creates an empty atomic model
-		with the declared ports instead of writing one from the behavior
-		description.
+		Submodels that ask for generated or copied behavior and do not carry
+		code yet become ``stub`` submodels, so the wizard creates an empty
+		atomic model with the declared ports.
 		"""
 		from CoupledStructure import GENERATE_ALIASES
 
@@ -1182,7 +1181,7 @@ class AIPrompterDialog(wx.Dialog):
 			).strip().lower()
 			mode = GENERATE_ALIASES.get(mode, mode)
 
-			if mode != "behavior":
+			if mode not in ("behavior", "copy"):
 				continue
 
 			### submodels that already carry code keep it: only the generation
@@ -1206,9 +1205,10 @@ class AIPrompterDialog(wx.Dialog):
 	def _generate_coupled_submodel_code(self, structure, on_token, stop_event):
 		"""Generate the atomic code of coupled submodels that request it.
 
-		Only submodels with ``"generate": "behavior"`` and no code yet are
-		processed. The generated source is stored in ``submodel["code"]`` so
-		the wizard can materialise a real ``.amd`` next to the coupled model.
+		Only submodels with ``"generate": "behavior"`` or ``"copy"`` and no
+		code yet are processed. The generated source is stored in
+		``submodel["code"]`` so the wizard can materialise a real ``.amd`` next
+		to the coupled model.
 		"""
 		from CoupledStructure import (
 			GENERATE_ALIASES,
@@ -1241,7 +1241,7 @@ class AIPrompterDialog(wx.Dialog):
 			).strip().lower()
 			mode = GENERATE_ALIASES.get(mode, mode)
 
-			if mode != "behavior":
+			if mode not in ("behavior", "copy"):
 				continue
 
 			### a submodel that already carries code needs no generation
@@ -1273,6 +1273,7 @@ class AIPrompterDialog(wx.Dialog):
 				self.adapter,
 				on_token=on_token,
 				stop_event=stop_event,
+				catalog=self.catalog,
 			)
 
 			if stop_event.is_set():
