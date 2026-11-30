@@ -94,6 +94,8 @@ local.properties
 *.pfx
 *.publishsettings
 .freebuff
+.venv/
+uv.lock
 
 #################
 # OpenCode
@@ -102,6 +104,7 @@ local.properties
 .opencode
 .ua/
 opencode.json
+memory-bank/
 
 #################
 # Pi

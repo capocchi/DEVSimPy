@@ -23,11 +23,22 @@ import sys
 import tempfile
 import zipfile
 
+PLUGIN_DIR = os.path.join(
+	os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+	"devsimpy",
+	"plugins",
+)
+if PLUGIN_DIR not in sys.path:
+	sys.path.insert(0, PLUGIN_DIR)
+
 ### ApplicationController appends devsimpy/ to sys.path and updates builtins
 from ApplicationController import TestApp
 
+import wx
 import Container  # type: ignore
 import CoupledStructure as cs
+import Menu
+import ses_generator
 
 MODEL_TEMPLATE = '''# -*- coding: utf-8 -*-
 
@@ -167,6 +178,76 @@ def run_checks():
 
 		labels = {b.label for b in blocks}
 		check("submodel labels", labels == {"Src", "Snk"}, labels)
+
+		label_block = Container.Block("inToken_Generator")
+		dc = wx.MemoryDC()
+		dc.SelectObject(wx.Bitmap(200, 150))
+		label_block.draw(dc)
+		label_width, _ = dc.GetTextExtent(label_block.label)
+		check(
+			"long generated label fits its block",
+			label_width <= label_block.x[1] - label_block.x[0] - 25,
+			(label_width, label_block.x[1] - label_block.x[0]),
+		)
+		dc.SelectObject(wx.NullBitmap)
+
+		menu_block = Container.ContainerBlock("WithSES")
+		menu_block.model_path = ""
+		menu_block.ses_payload = {"ses": {"name": "WithSES"}}
+
+		class MenuCanvas:
+			def __init__(self):
+				self.bindings = {}
+
+			def GetDiagram(self):
+				return self
+
+			def GetShapeList(self):
+				return []
+
+			def Bind(self, event_type, handler, id=None):
+				self.bindings[id] = handler
+
+			def __getattr__(self, name):
+				return lambda *args, **kwargs: None
+
+		class MenuEvent:
+			def __init__(self, event_canvas):
+				self.event_canvas = event_canvas
+
+			def GetEventObject(self):
+				return self.event_canvas
+
+		menu_canvas = MenuCanvas()
+		menu = Menu.ShapePopupMenu(menu_block, MenuEvent(menu_canvas))
+		was_disabled = ses_generator.PLUGIN_NAME in ses_generator.PluginManager.disabled_plugin
+		if was_disabled:
+			ses_generator.PluginManager.disabled_plugin.remove(ses_generator.PLUGIN_NAME)
+		try:
+			ses_generator.add_ses_menu(menu, menu_block)
+		finally:
+			if was_disabled:
+				ses_generator.PluginManager.disabled_plugin.append(ses_generator.PLUGIN_NAME)
+
+		edit_items = [
+			item for item in menu.GetMenuItems()
+			if item.GetItemLabelText() == "Edit"
+		]
+		submenu_labels = [
+			item.GetItemLabelText()
+			for item in edit_items[0].GetSubMenu().GetMenuItems()
+		] if edit_items else []
+		check(
+			"coupled Edit menu has Model and From SES choices",
+			len(edit_items) == 1 and submenu_labels == ["Model", "From SES"],
+			([item.GetItemLabelText() for item in menu.GetMenuItems()], submenu_labels),
+		)
+		model_item = edit_items[0].GetSubMenu().GetMenuItems()[0]
+		check(
+			"coupled Model choice opens model editor",
+			menu_canvas.bindings.get(model_item.GetId()) == menu_block.OnEditor,
+		)
+		menu.Destroy()
 
 		input_port = next(s for s in shapes if isinstance(s, Container.iPort))
 		output_port = next(s for s in shapes if isinstance(s, Container.oPort))

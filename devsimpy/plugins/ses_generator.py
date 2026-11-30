@@ -13,8 +13,8 @@
 #
 # GENERAL NOTES AND REMARKS:
 # For an existing coupled model whose archive contains an SES, the plug-in adds
-# "Edit with SES Generator..." beside Edit in its contextual menu. New model
-# generation is available from the model wizard. The dialog asks for a natural-
+# "From SES" to the Edit submenu in its contextual menu. New model generation is
+# available from the model wizard. The dialog asks for a natural-
 # language request and, optionally, an ontology and/or attached files (PDF,
 # text, images), generates a System Entity Structure (SES) that follows
 # the SES toolbox of the CEA (Wismar University of Applied Sciences), then
@@ -118,6 +118,7 @@ NEW_MODEL_LABEL = "New coupled model..."
 
 ### Name used by the plug-in manager to enable/disable this plug-in
 PLUGIN_NAME = __name__.rsplit(".", 1)[-1]
+_OPEN_SES_ASSISTANT_DIALOGS = set()
 
 ### ZIP entry holding the diagram of a model archive
 MODEL_ENTRY = "DEVSimPyModel.dat"
@@ -3092,7 +3093,9 @@ The answer must satisfy the SES axioms:
 
 Rules:
 1. Answer with a single JSON object and nothing else: no markdown, no
-   explanation, no code fences.
+   explanation, no code fences, no comments and no trailing comma. Every
+   string is double-quoted and its inner quotes are escaped. Never write
+   True, False or None: use true, false and null.
 2. When an ontology is provided, use its vocabulary for entity names: prefer
    the class names of the ontology, without namespaces, and do not invent an
    entity that the ontology does not support unless the request requires it.
@@ -3242,6 +3245,60 @@ def ses_repair_prompt(prompt, answer, error, model_name=None):
 	)
 	lines.append("")
 	lines.append("Return only the JSON object described in the system message.")
+
+	return "\n".join(lines)
+
+
+def ses_json_repair_prompt(answer, error, truncated=False):
+	"""Return a compact prompt asking for valid JSON only.
+
+	Unlike :func:`ses_repair_prompt`, the request, the ontology and the
+	attachments are not sent again: a syntax error only needs the previous
+	answer and the parser message, and a short prompt keeps a small model
+	focused on the JSON it broke.
+	"""
+	lines = [
+		"The JSON object you returned cannot be parsed:",
+		f"- {error}",
+		"",
+	]
+
+	if truncated:
+		lines.extend(
+			(
+				(
+					"Your answer was cut off before the end of the object. Return a "
+					"complete JSON object: keep the most important entities (at most "
+					"12) and leave out the optional ones when the structure is too "
+					"large for your output limit."
+				),
+				"",
+			)
+		)
+	else:
+		lines.extend(
+			(
+				(
+					"Fix the JSON syntax only: keep the same entities, aspects, "
+					"multiple-aspects and specializations."
+				),
+				"",
+			)
+		)
+
+	lines.extend(
+		(
+			"Your previous answer:",
+			"<<<SES",
+			str(answer or "").strip(),
+			"SES>>>",
+			"",
+			(
+				"Return only the corrected JSON object: no markdown fence, no "
+				"explanation, no trailing comma, no comment and no single quote."
+			),
+		)
+	)
 
 	return "\n".join(lines)
 
@@ -3618,7 +3675,7 @@ def generate_ses(
 	if adapter is None:
 		raise SESError("No AI provider is selected.")
 
-	from CoupledStructure import CoupledStructureError, parse_json_object
+	from CoupledStructure import CoupledStructureError, TruncatedJSONError, parse_json_object
 
 	system_prompt = ses_system_prompt(experimental_frame=experimental_frame)
 	answer = adapter.generate_output(
@@ -3644,8 +3701,25 @@ def generate_ses(
 	if stop_event is not None and stop_event.is_set():
 		raise SESError(str(first_error)) from first_error
 
+	### a malformed JSON answer is repaired with a compact prompt: sending the
+	### request and the attachments again would only give a small model more
+	### text to break
+	if isinstance(first_error, CoupledStructureError):
+		repair_prompt = ses_json_repair_prompt(
+			answer,
+			first_error,
+			truncated=isinstance(first_error, TruncatedJSONError),
+		)
+	else:
+		repair_prompt = ses_repair_prompt(
+			prompt,
+			answer,
+			first_error,
+			model_name=model_name,
+		)
+
 	answer = adapter.generate_output(
-		ses_repair_prompt(prompt, answer, first_error, model_name=model_name),
+		repair_prompt,
 		system_prompt=system_prompt,
 		on_token=on_token,
 		stop_event=stop_event,
@@ -3659,7 +3733,8 @@ def generate_ses(
 				"The AI returned an invalid SES twice.\n"
 				"First error: {first}\n"
 				"Second error: {second}\n"
-				"Try again, or rephrase the request."
+				"Try again, or rephrase the request. If the model is small, "
+				"choose a larger model or shorten the request."
 			).format(first=first_error, second=error)
 		) from error
 
@@ -6484,7 +6559,7 @@ class SESPruningDialog(wx.Dialog):
 PLUGIN_DESCRIPTION = (
 	"SES Generator\n\n"
 	"Right-click an existing coupled model whose archive contains an SES "
-	"and choose 'Edit with SES Generator...' to reopen it. New coupled "
+	"and choose 'Edit' > 'From SES' to reopen it. New coupled "
 	"model generation is available from the model wizard. The assistant can:\n"
 	"- generate a System Entity Structure (SES toolbox elements: "
 	"entity, aspect Dec, multiple-aspect MultiAspect, specialization "
@@ -7079,7 +7154,7 @@ class SESAssistantDialog(wx.Dialog):
 
 		self.build_button = wx.Button(
 			ses_static,
-			label=_("Prune automatically"),
+			label=_("Generate coupled model"),
 			size=(190, 30),
 		)
 		self.build_button.Bind(wx.EVT_BUTTON, self.on_generate_model)
@@ -8019,7 +8094,6 @@ class SESAssistantDialog(wx.Dialog):
 		self.attachments_clear_button.Enable(not busy and bool(self.attachments))
 		self.atomic_check.Enable(not busy)
 		self.experimental_frame_check.Enable(not busy)
-		self.output_button.Enable(not busy and self._can_choose_output)
 		self.settings_button.Enable(not busy)
 		self.stop_button.Enable(busy)
 
@@ -9190,7 +9264,7 @@ class SESAssistantDialog(wx.Dialog):
 			_(
 				"SES Generator - Help\n\n"
 				"0. To edit an existing SES, right-click its coupled model "
-				"block and choose 'Edit with SES Generator...'. To create a "
+				"block and choose 'Edit' > 'From SES'. To create a "
 				"new coupled model, open the model wizard.\n\n"
 				"1. Describe the family of coupled models you want to model.\n\n"
 				"2. Optionally load an ontology (OWL/RDF/XML, JSON, Turtle or "
@@ -9298,9 +9372,7 @@ class SESAssistantDialog(wx.Dialog):
 		if not self._confirm_close():
 			return
 
-		self._closing = True
-		self._pulse_timer.Stop()
-		self.EndModal(wx.ID_CLOSE)
+		self._finish_close()
 
 	def on_close_window(self, event):
 		"""Close the dialog from the window manager."""
@@ -9309,9 +9381,18 @@ class SESAssistantDialog(wx.Dialog):
 				event.Veto()
 			return
 
+		self._finish_close()
+
+	def _finish_close(self):
+		"""Close either a modal or a modeless assistant."""
 		self._closing = True
 		self._pulse_timer.Stop()
-		self.EndModal(wx.ID_CLOSE)
+		_OPEN_SES_ASSISTANT_DIALOGS.discard(self)
+
+		if self.IsModal():
+			self.EndModal(wx.ID_CLOSE)
+		else:
+			self.Destroy()
 
 
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
@@ -9697,7 +9778,7 @@ def open_ses_assistant(
 	it is returned to the caller (the model generator wizard), which builds
 	the model. The result is a dict with the ``structure``, ``payload``,
 	``output_dir`` and ``archive`` keys, or ``None`` when the assistant was
-	cancelled.
+	cancelled. Normal launches are modeless and return the open dialog.
 	"""
 	if parent is None:
 		try:
@@ -9720,26 +9801,31 @@ def open_ses_assistant(
 		structure_only=structure_only,
 	)
 
-	result = None
+	if structure_only:
+		result = None
 
-	try:
-		if dialog.ShowModal() == wx.ID_OK and structure_only:
-			### read everything before the dialog is destroyed
-			result = {
-				"structure": dialog.generated_structure,
-				"payload": dialog.generated_payload,
-				"output_dir": dialog.output_dir,
-				"archive": dialog._archive(),
-			}
-	finally:
-		dialog.Destroy()
+		try:
+			if dialog.ShowModal() == wx.ID_OK:
+				### read everything before the dialog is destroyed
+				result = {
+					"structure": dialog.generated_structure,
+					"payload": dialog.generated_payload,
+					"output_dir": dialog.output_dir,
+					"archive": dialog._archive(),
+				}
+		finally:
+			dialog.Destroy()
 
-	return result
+		return result
+
+	_OPEN_SES_ASSISTANT_DIALOGS.add(dialog)
+	dialog.Show()
+	return dialog
 
 
 @PluginManager.register("ADD_STATE_TRAJECTORY_MENU", "ADD_WCOMP_STRATEGY_MENU")
 def add_ses_menu(parent=None, model=None, **kwargs):
-	"""Add an SES editing command for coupled models that contain an SES."""
+	"""Add the SES editing command to the coupled model's Edit submenu."""
 	if (
 		parent is None
 		or not _plugin_enabled()
@@ -9748,33 +9834,34 @@ def add_ses_menu(parent=None, model=None, **kwargs):
 	):
 		return None
 
-	label = _("Edit with SES Generator...")
+	edit_menu = next(
+		(
+			item
+			for item in parent.GetMenuItems()
+			if item.GetItemLabelText() == _("Edit") and item.GetSubMenu() is not None
+		),
+		None,
+	)
+
+	if edit_menu is None:
+		return None
+
+	edit_submenu = edit_menu.GetSubMenu()
+	label = _("From SES")
 
 	### both registered menu events can fire for the same model
-	menu_items = parent.GetMenuItems()
-
-	for item in menu_items:
+	for item in edit_submenu.GetMenuItems():
 		if item.GetItemLabelText() == label:
 			return None
 
 	item = wx.MenuItem(
-		parent,
+		edit_submenu,
 		wx.NewIdRef(),
 		label,
-		_("Reopen the SES Generator with the specification embedded in this model."),
+		_("Reopen the SES Generator with this model's embedded specification."),
 	)
 	item.SetBitmap(load_and_resize_image("coupled.png"))
-
-	edit_index = next(
-		(index for index, menu_item in enumerate(menu_items)
-		if menu_item.GetItemLabelText() == _("Edit")),
-		None,
-	)
-
-	if edit_index is None:
-		parent.Append(item)
-	else:
-		parent.Insert(edit_index + 1, item)
+	edit_submenu.Append(item)
 
 	canvas = _menu_canvas(parent)
 	target = canvas if canvas is not None else parent
@@ -10028,6 +10115,55 @@ def _self_test():
 	assert repaired["aspects"][0]["entities"][0]["name"] == "Shelf"
 	assert len(repairing.prompts) == 2
 	assert "cannot be used" in repairing.prompts[1]
+
+	### a truncated JSON answer is repaired with the compact syntax prompt
+	truncated_adapter = RepairingAdapter(
+		[
+			(
+				'{"name": "Warehouse", "aspects": [{"name": "storageType", '
+				'"entities": [{"name": "Shelf"'
+			),
+			(
+				'{"name": "Warehouse", "aspects": [{"name": "storageType", '
+				'"entities": [{"name": "Shelf"}]}]}'
+			),
+		]
+	)
+
+	truncated_ses = generate_ses(truncated_adapter, "Build a warehouse system")
+
+	assert truncated_ses["name"] == "Warehouse"
+	assert len(truncated_adapter.prompts) == 2
+	assert "cannot be parsed" in truncated_adapter.prompts[1]
+	assert "cut off" in truncated_adapter.prompts[1]
+	### the request is not sent again: the syntax is the only problem
+	assert "Build a warehouse system" not in truncated_adapter.prompts[1]
+
+	### the compact prompt also covers a plain syntax error
+	syntax_prompt = ses_json_repair_prompt(
+		'{"name": "Warehouse", "aspects": [}',
+		"Expecting value",
+	)
+	assert "cannot be parsed" in syntax_prompt
+	assert "Fix the JSON syntax only" in syntax_prompt
+	assert "no trailing comma" in syntax_prompt
+
+	### two malformed answers report both parser errors
+	malformed = RepairingAdapter(
+		[
+			'{"name" "Warehouse"}',
+			'{"name" "Warehouse"}',
+		]
+	)
+
+	try:
+		generate_ses(malformed, "Build a warehouse system")
+	except SESError as error:
+		message = str(error)
+		assert "invalid SES twice" in message
+		assert "not valid JSON" in message
+	else:
+		raise AssertionError("two malformed answers must be reported")
 
 	### two invalid answers raise a message with both errors
 	failing = RepairingAdapter(
@@ -11305,6 +11441,54 @@ def _self_test():
 	for method in ContainerBlock.__dict__.values():
 		if inspect.isfunction(method):
 			getattr(uninitialized_block, method.__name__)
+
+	class FakeControl:
+		"""Control state used to exercise busy-state handling without a display."""
+
+		def Enable(self, enabled):
+			self.enabled = enabled
+
+		def Show(self, shown):
+			self.shown = shown
+
+		def Pulse(self):
+			pass
+
+	class FakeTimer:
+		def Start(self, interval):
+			self.interval = interval
+
+		def Stop(self):
+			self.interval = 0
+
+	class FakeAssistant:
+		pass
+
+	fake_assistant = FakeAssistant()
+
+	for name in (
+		"generate_button",
+		"prune_button",
+		"build_button",
+		"ontology_button",
+		"ontology_clear_button",
+		"attachments_button",
+		"attachments_clear_button",
+		"atomic_check",
+		"experimental_frame_check",
+		"settings_button",
+		"stop_button",
+		"gauge",
+	):
+		setattr(fake_assistant, name, FakeControl())
+
+	fake_assistant.ontology_text = ""
+	fake_assistant.attachments = []
+	fake_assistant.model_selector = None
+	fake_assistant._pulse_timer = FakeTimer()
+	fake_assistant._can_choose_output = True
+	fake_assistant._set_status = lambda message: None
+	SESAssistantDialog._set_busy(fake_assistant, True)
 
 	assert PluginManager.plugins["ADD_STATE_TRAJECTORY_MENU"]
 	assert any(

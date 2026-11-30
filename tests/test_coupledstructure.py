@@ -123,6 +123,45 @@ def test_parse_invalid_raises():
 	print("OK test_parse_invalid_raises")
 
 
+def test_parse_repairs_common_defects():
+	### trailing commas, comments and Python literals
+	data = cs.parse_json_object(
+		'{\n  "name": "M", // root\n  "ok": True, /* flag */\n'
+		'  "submodels": [],\n}'
+	)
+	assert data == {"name": "M", "ok": True, "submodels": []}
+
+	### single quotes and an unescaped inner quote
+	data = cs.parse_json_object(
+		"{'name': 'M', 'description': 'the \"main\" component'}"
+	)
+	assert data["name"] == "M"
+	assert data["description"] == 'the "main" component'
+	print("OK test_parse_repairs_common_defects")
+
+
+def test_parse_repairs_raw_newline_and_backslash():
+	data = cs.parse_json_object('{"name": "M", "text": "a\nb", "path": "C:\\Users"}')
+	assert data["text"] == "a\nb"
+	assert data["path"] == "C:\\Users"
+	print("OK test_parse_repairs_raw_newline_and_backslash")
+
+
+def test_parse_truncated_raises():
+	for raw in (
+		'{"name": "M", "aspects": [{"name": "a"',
+		'{"name": "M", "description": "abc',
+	):
+		try:
+			cs.parse_json_object(raw)
+		except cs.TruncatedJSONError as error:
+			assert "cut off" in str(error)
+		else:
+			raise AssertionError("a truncated answer must be reported")
+
+	print("OK test_parse_truncated_raises")
+
+
 ### Normalization -------------------------------------------------------
 def test_normalize_valid_structure():
 	structure = cs.normalize_coupled_structure(valid_structure(), catalog=catalog())
@@ -776,6 +815,9 @@ if __name__ == "__main__":
 	test_parse_fenced_object()
 	test_parse_object_with_prose()
 	test_parse_invalid_raises()
+	test_parse_repairs_common_defects()
+	test_parse_repairs_raw_newline_and_backslash()
+	test_parse_truncated_raises()
 	test_normalize_valid_structure()
 	test_normalize_applies_defaults_and_layout()
 	test_normalize_unknown_model()

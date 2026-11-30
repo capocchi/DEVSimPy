@@ -90,11 +90,231 @@ class CoupledStructureError(ValueError):
 	"""Raised when a coupled model structure is invalid."""
 
 
+class TruncatedJSONError(CoupledStructureError):
+	"""Raised when the AI answer stops before the end of the JSON object."""
+
+
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
 #
 # JSON helpers
 #
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
+
+### escapes accepted by the JSON grammar after a backslash
+JSON_ESCAPES = frozenset('"\\/bfnrtu')
+
+### Python literals that small models write instead of JSON values
+JSON_LITERALS = (("True", "true"), ("False", "false"), ("None", "null"))
+
+### characters that may follow the closing quote of a JSON string
+JSON_STRING_FOLLOWERS = frozenset(":,}]")
+
+### opening quote -> closing quote (curly quotes included)
+JSON_QUOTE_PAIRS = {
+	'"': '"',
+	"\u201c": "\u201d",
+	"\u201d": "\u201d",
+	"'": "'",
+	"\u2018": "\u2019",
+	"\u2019": "\u2019",
+}
+
+
+def _strip_code_fences(text):
+	"""Return ``text`` without the markdown fences around a JSON answer."""
+	if not text.startswith("```"):
+		return text
+
+	lines = [line for line in text.splitlines() if not line.strip().startswith("```")]
+
+	return "\n".join(lines).strip()
+
+
+def _next_significant(text, index):
+	"""Return the index of the next non-space, non-comment character."""
+	length = len(text)
+
+	while index < length:
+		char = text[index]
+
+		if char.isspace():
+			index += 1
+			continue
+
+		if char == "/" and index + 1 < length:
+			if text[index + 1] == "/":
+				index += 2
+				while index < length and text[index] not in "\r\n":
+					index += 1
+				continue
+
+			if text[index + 1] == "*":
+				index += 2
+				while index + 1 < length and not (
+					text[index] == "*" and text[index + 1] == "/"
+				):
+					index += 1
+				index += 2
+				continue
+
+		return index
+
+	return length
+
+
+def _remove_trailing_commas(text):
+	"""Return ``text`` without the commas that precede a closing brace or bracket."""
+	output = []
+	index = 0
+	length = len(text)
+	in_string = False
+	escaped = False
+
+	while index < length:
+		char = text[index]
+
+		if in_string:
+			if escaped:
+				escaped = False
+			elif char == "\\":
+				escaped = True
+			elif char == '"':
+				in_string = False
+		elif char == '"':
+			in_string = True
+		elif char == ",":
+			following = _next_significant(text, index + 1)
+
+			if following < length and text[following] in "}]":
+				index += 1
+				continue
+
+		output.append(char)
+		index += 1
+
+	return "".join(output)
+
+
+def _repair_json_text(text):
+	"""Return ``text`` with the usual defects of a generated JSON object fixed.
+
+	The repair is purely lexical: markdown fences, comments, trailing commas,
+	Python literals (``True``, ``False``, ``None``), single-quoted strings,
+	raw control characters inside strings, unescaped inner quotes, curly
+	quotes and stray backslashes are corrected. The structure is never
+	changed. The returned flag tells whether the answer is truncated.
+	"""
+	output = []
+	index = 0
+	length = len(text)
+	quote = ""
+	closing_quote = ""
+	escaped = False
+	depth = 0
+
+	while index < length:
+		char = text[index]
+
+		if not quote:
+			### comments are dropped
+			if char == "/" and index + 1 < length:
+				if text[index + 1] == "/":
+					index += 2
+					while index < length and text[index] not in "\r\n":
+						index += 1
+					continue
+
+				if text[index + 1] == "*":
+					index += 2
+					while index + 1 < length and not (
+						text[index] == "*" and text[index + 1] == "/"
+					):
+						index += 1
+					index += 2
+					continue
+
+			### Python literals are replaced by their JSON spelling
+			for literal, replacement in JSON_LITERALS:
+				if text.startswith(literal, index):
+					end = index + len(literal)
+
+					if end >= length or not (text[end].isalnum() or text[end] == "_"):
+						output.append(replacement)
+						index = end
+						break
+			else:
+				if char in JSON_QUOTE_PAIRS:
+					quote = char
+					closing_quote = JSON_QUOTE_PAIRS[char]
+					output.append('"')
+				else:
+					if char in "{[":
+						depth += 1
+					elif char in "}]":
+						depth = max(0, depth - 1)
+
+					output.append(char)
+
+				index += 1
+
+			continue
+
+		### inside a string
+		if escaped:
+			if char == closing_quote and quote != '"':
+				output.append(char)
+			elif char == '"':
+				output.append('\\"')
+			elif char in JSON_ESCAPES:
+				output.append("\\" + char)
+			else:
+				output.append("\\\\" + char)
+
+			escaped = False
+			index += 1
+			continue
+
+		if char == "\\":
+			escaped = True
+			index += 1
+			continue
+
+		if char == closing_quote:
+			### a double quote only closes the string when a JSON delimiter
+			### follows it: an inner quote of a description is escaped
+			if quote == '"':
+				following = _next_significant(text, index + 1)
+
+				if following < length and text[following] not in JSON_STRING_FOLLOWERS:
+					output.append('\\"')
+					index += 1
+					continue
+
+			output.append('"')
+			quote = ""
+			closing_quote = ""
+			index += 1
+			continue
+
+		if quote != '"' and char == '"':
+			output.append('\\"')
+		elif char == "\n":
+			output.append("\\n")
+		elif char == "\r":
+			output.append("\\r")
+		elif char == "\t":
+			output.append("\\t")
+		elif ord(char) < 0x20:
+			output.append(f"\\u{ord(char):04x}")
+		else:
+			output.append(char)
+
+		index += 1
+
+	truncated = bool(quote) or depth > 0
+	repaired = "".join(output)
+
+	return _remove_trailing_commas(repaired), truncated
 
 
 def parse_json_object(raw):
@@ -102,28 +322,40 @@ def parse_json_object(raw):
 
 	Providers often wrap JSON in markdown fences or add a short sentence
 	around it, so the outermost braces are used when a direct parse fails.
+	Small local models also return JSON that is only slightly broken (trailing
+	commas, comments, Python literals, single quotes, unescaped quotes or raw
+	newlines): those defects are repaired locally before the answer is
+	rejected, which avoids a whole repair round-trip with the model.
 	"""
 	if not isinstance(raw, str) or not raw.strip():
 		raise CoupledStructureError("The AI response is empty.")
 
-	text = raw.strip()
-
-	if text.startswith("```"):
-		lines = [line for line in text.splitlines() if not line.strip().startswith("```")]
-		text = "\n".join(lines).strip()
+	text = _strip_code_fences(raw.strip().lstrip("\ufeff"))
 
 	try:
 		data = json.loads(text)
 	except json.JSONDecodeError:
+		data = None
+
+	if data is None:
 		start = text.find("{")
 		end = text.rfind("}")
-		if start < 0 or end <= start:
-			raise CoupledStructureError(
-				"The AI response does not contain a JSON object."
-			) from None
+
+		if start < 0:
+			raise CoupledStructureError("The AI response does not contain a JSON object.")
+
+		candidate = text[start : end + 1] if end > start else text[start:]
+		repaired, truncated = _repair_json_text(candidate)
+
 		try:
-			data = json.loads(text[start : end + 1])
+			data = json.loads(repaired)
 		except json.JSONDecodeError as error:
+			if truncated:
+				raise TruncatedJSONError(
+					"The AI response was cut off before the end of the JSON "
+					"object: the answer is incomplete."
+				) from error
+
 			raise CoupledStructureError(
 				f"The AI response is not valid JSON: {error}"
 			) from error

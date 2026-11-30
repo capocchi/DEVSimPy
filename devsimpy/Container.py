@@ -4058,6 +4058,10 @@ class Block(
 		### Draw rectangle shape
 		RoundedRectangleShape.draw(self, dc)
 
+		### Blocks created programmatically may not have had their label font fitted.
+		if dc.GetTextExtent(self.label)[0] > self.x[1] - self.x[0] - 25:
+			self.dynamicFont(dc)
+
 		### Prepare label drawing
 		w, h = dc.GetTextExtent(self.label)
 		mx = int((self.x[0] + self.x[1] - w) / 2)

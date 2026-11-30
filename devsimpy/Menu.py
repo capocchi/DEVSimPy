@@ -1281,6 +1281,9 @@ class ShapePopupMenu(wx.Menu):
 				Edit_menu = AppendMenu(self, -1, _("Edit"), edit_subMenu)
 				edit_subMenu.AppendItem(editModel)
 				edit_subMenu.AppendItem(editTest)
+			elif isinstance(shape, Container.ContainerBlock):
+				Edit_menu = AppendMenu(self, -1, _("Edit"), edit_subMenu)
+				edit_subMenu.AppendItem(editModel)
 			else:
 				Edit_menu = AppendItem(edit)
 
@@ -1471,7 +1474,7 @@ class ShapePopupMenu(wx.Menu):
 			# ContainerBlock specific binding
 			elif isinstance(shape, Container.ContainerBlock):
 				self.__canvas.Bind(wx.EVT_MENU, shape.OnLog, id=ID_LOG_SHAPE)
-				self.__canvas.Bind(wx.EVT_MENU, shape.OnEditor, id=ID_EDIT_SHAPE)
+				self.__canvas.Bind(wx.EVT_MENU, shape.OnEditor, id=ID_EDIT_MODEL_SHAPE)
 				self.__canvas.Bind(
 					wx.EVT_MENU, shape.OnEditCoupledWithAI, id=ID_EDIT_AI_SHAPE
 				)
