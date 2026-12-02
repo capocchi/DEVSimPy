@@ -41,7 +41,8 @@ try:
 		FigureCanvasWxAgg as FigureCanvas,
 		NavigationToolbar2WxAgg as NavigationToolbar,
 	)
-except ImportError:
+except ImportError as e:
+	print(f"Matplotlib import error: {e}")
 	sys.stdout.write(
 		"matplotlib module not found. You need it if you plan to use models like QuickScope.\n"
 	)

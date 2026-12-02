@@ -24,6 +24,7 @@ import json
 import os
 import pickle
 import re
+import shutil
 import sys
 import zipfile
 
@@ -1631,6 +1632,147 @@ def _prepare_generated_submodel(submodel, base_dir, coupled_stem):
 	return archive, python_entry, code
 
 
+def _is_existing_copy(submodel, base_dir, coupled_stem):
+	"""Return True when ``submodel`` already points at a copy made here."""
+	base_dir = os.path.abspath(base_dir)
+
+	for key in ("archive", "python_path"):
+		path = str(submodel.get(key) or "")
+
+		if not path:
+			continue
+
+		if os.path.dirname(os.path.abspath(path)) != base_dir:
+			continue
+
+		if os.path.basename(path).startswith(f"{coupled_stem}_"):
+			return True
+
+	return False
+
+
+def existing_atomic_submodels(structure, base_dir=None, coupled_stem=None):
+	"""Return the labels of the existing atomic models used by ``structure``.
+
+	When ``base_dir`` and ``coupled_stem`` are given, the models that were
+	already copied next to the coupled model are left out: they do not need
+	another copy.
+	"""
+	if not isinstance(structure, dict):
+		return []
+
+	labels = []
+
+	for submodel in structure.get("submodels") or []:
+		if str(submodel.get("generate") or "").lower() != "existing":
+			continue
+
+		if str(submodel.get("kind") or "atomic").lower() != "atomic":
+			continue
+
+		if (
+			base_dir
+			and coupled_stem
+			and _is_existing_copy(submodel, base_dir, coupled_stem)
+		):
+			continue
+
+		label = str(submodel.get("label") or "").strip()
+
+		if label:
+			labels.append(label)
+
+	return labels
+
+
+def _free_copy_path(directory, stem, extension):
+	"""Return a free ``<directory>/<stem><extension>`` path."""
+	if directory:
+		os.makedirs(directory, exist_ok=True)
+
+	candidate = os.path.join(directory, f"{stem}{extension}")
+	index = 2
+
+	while os.path.exists(candidate):
+		candidate = os.path.join(directory, f"{stem}_{index}{extension}")
+		index += 1
+
+	return candidate
+
+
+def _copy_existing_submodel(submodel, base_dir, coupled_stem):
+	"""Copy an existing atomic model next to the coupled model.
+
+	The original archive (or Python file) is left untouched: the returned
+	submodel points at the copy so that a coupled model built from an
+	existing atomic model stays self-contained.
+
+	Returns:
+		str: Path of the copy, or ``None`` when nothing was copied.
+	"""
+	if str(submodel.get("generate") or "").lower() != "existing":
+		return None
+
+	if str(submodel.get("kind") or "atomic").lower() != "atomic":
+		return None
+
+	if _is_existing_copy(submodel, base_dir, coupled_stem):
+		return None
+
+	stem = generated_submodel_name(coupled_stem, submodel.get("label") or "Model")
+	archive = str(submodel.get("archive") or "")
+	python_path = str(submodel.get("python_path") or "")
+
+	if archive:
+		if (
+			not archive.lower().endswith(".amd")
+			or not os.path.isfile(archive)
+			or not zipfile.is_zipfile(archive)
+		):
+			### a coupled submodel brings its own submodels: copying it
+			### would need a recursive copy of the whole hierarchy
+			return None
+
+		target = _free_copy_path(base_dir, stem, ".amd")
+
+		try:
+			shutil.copy2(archive, target)
+
+			import ZipManager
+
+			python_entry = ZipManager.getPythonModelFileName(target)
+		except (OSError, ValueError, zipfile.BadZipFile):
+			if os.path.exists(target):
+				os.remove(target)
+			return None
+
+		if not python_entry:
+			os.remove(target)
+			return None
+
+		submodel["archive"] = target
+		submodel["python_path"] = os.path.join(target, python_entry)
+		return target
+
+	if (
+		python_path
+		and python_path.lower().endswith((".py", ".pyc"))
+		and os.path.isfile(python_path)
+	):
+		extension = os.path.splitext(python_path)[1]
+		target = _free_copy_path(base_dir, stem, extension)
+
+		try:
+			shutil.copy2(python_path, target)
+		except OSError:
+			return None
+
+		submodel["python_path"] = target
+		return target
+
+	return None
+
+
 def _create_submodel(submodel):
 	"""Create the graphical block of a submodel."""
 	import Components
@@ -1673,13 +1815,15 @@ def _create_submodel(submodel):
 	return block
 
 
-def apply_coupled_structure(container_block, structure):
+def apply_coupled_structure(container_block, structure, copy_existing=False):
 	"""Populate ``container_block`` with the submodels and couplings.
 
 	Args:
 		container_block (ContainerBlock): Coupled model block to fill.
 		structure (dict): Normalized structure (see
 			:func:`normalize_coupled_structure`).
+		copy_existing (bool): Copy the existing atomic models next to the
+			coupled model instead of linking the originals.
 
 	Returns:
 		tuple: ``(submodel_count, connection_count)``.
@@ -1745,6 +1889,9 @@ def apply_coupled_structure(container_block, structure):
 
 	for submodel in structure.get("submodels") or []:
 		generated = None
+
+		if copy_existing:
+			_copy_existing_submodel(submodel, base_dir, coupled_stem)
 
 		if submodel.get("generate") in ("behavior", "copy", "stub"):
 			generated = _prepare_generated_submodel(

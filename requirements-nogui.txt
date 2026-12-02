@@ -1,21 +1,39 @@
-### Requirements for the DEVSimPy-nogui.py file
+
+# Requirements for DEVSimPy-nogui.py
+
+# Messaging
 PyPubSub
-tomli; python_version < "3.11"
-PyYAML
+
+# Compatibility
+tomli ; python_version < "3.11"
+
+# YAML
+PyYAML>=6.0.3
+ruamel.yaml
+
+# Visualization
 chart_studio
-matildapeak-guesstag
-matplotlib
-numpy 
+matplotlib>=3.10.8 ; python_version < "3.15"
+matplotlib>=3.11.2 ; python_version >= "3.15"
+numpy
 plotly
+
+# DEVSimPy utilities
 pluginmanager
 pusher
-requests
-ruamel.yaml
 whichpy
-redis
 psutil
+
+# Communication
+redis
+requests
 python-dotenv
-pydantic
 msgpack
 paho-mqtt
 kafka-python
+
+# AI / data validation
+pydantic
+
+# Legacy dependency: investigate PyYAML 3.13 constraint
+# matildapeak-guesstag

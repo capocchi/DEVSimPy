@@ -13,6 +13,7 @@ from ApplicationController import TestApp
 # import after ApplicationController that inits sys.path to avoid this import
 import Container # type: ignore
 from DetachedFrame import DetachedFrame # type: ignore
+import Menu # type: ignore
 
 
 class UndoRedoTester:
@@ -64,6 +65,37 @@ class UndoRedoTester:
 		diagram.constants_dico['other'] = 2
 		canvas.PushUndoState()
 		self.check('new edit clears redo', len(canvas.stockRedo) == 0, len(canvas.stockRedo))
+
+		### moving a selected shape must enable the Save toolbar tool
+		class MovingShape:
+			def move(self, x, y):
+				pass
+
+		class DragEvent:
+			def Dragging(self):
+				return True
+
+			def LeftIsDown(self):
+				return True
+
+			def Skip(self):
+				pass
+
+		toolbar = canvas.GetTopLevelParent().GetToolBar()
+		toolbar.EnableTool(Menu.ID_SAVE, False)
+		original_get_selected_shapes = canvas.getSelectedShapes
+		original_get_event_coordinates = canvas.getEventCoordinates
+		try:
+			canvas.diagram.modify = False
+			canvas.getSelectedShapes = lambda: [MovingShape()]
+			canvas.getEventCoordinates = lambda event: (10, 10)
+			canvas.OnMotion(DragEvent())
+			self.check('moving a shape enables save', toolbar.GetToolEnabled(Menu.ID_SAVE))
+		finally:
+			canvas.getSelectedShapes = original_get_selected_shapes
+			canvas.getEventCoordinates = original_get_event_coordinates
+			canvas.diagram.modify = False
+			toolbar.EnableTool(Menu.ID_SAVE, False)
 
 		return self.results
 

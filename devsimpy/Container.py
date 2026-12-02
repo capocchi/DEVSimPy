@@ -3148,7 +3148,7 @@ if getattr(builtins, "GUI_FLAG", True):
 			self.resizeable_nedeed = True
 
 			if event.Dragging() and event.LeftIsDown():
-				self.diagram.modify = False
+				was_modified = self.diagram.modify
 
 				point = self.getEventCoordinates(event)
 
@@ -3221,6 +3221,8 @@ if getattr(builtins, "GUI_FLAG", True):
 					self.SetCursor(cursor)
 					### update modify
 					self.diagram.modify = True
+					if not was_modified:
+						self.DiagramModified()
 					### update current point
 					self.currentPoint = point
 

@@ -15,7 +15,10 @@ from .MasterModel import Master  # noqa: F401
 from .Object import Message  # noqa: F401
 
 try:
-	from devsimpy.DEVSKernel.PyDEVS.DEVS import transition as _transition, handler as _handler
+	if __package__ == "DomainInterface":
+		from DEVSKernel.PyDEVS.DEVS import transition as _transition, handler as _handler
+	else:
+		from ..DEVSKernel.PyDEVS.DEVS import transition as _transition, handler as _handler
 except Exception:  
 
 	def _transition(kind):

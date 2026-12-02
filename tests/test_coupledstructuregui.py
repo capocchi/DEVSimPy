@@ -441,6 +441,80 @@ def run_checks():
 				!= b"source diagram",
 			)
 
+		### an existing atomic archive can be reused by value
+		reuse_structure = cs.normalize_coupled_structure(
+			{
+				"name": "ReuseExisting",
+				"inputs": 0,
+				"outputs": 0,
+				"submodels": [
+					{
+						"label": "QueueReuse",
+						"model": "ExistingQueue",
+						"inputs": 1,
+						"outputs": 1,
+					}
+				],
+				"connections": [],
+			},
+			catalog=copy_catalog,
+		)
+		reuse_block = make_container("ReuseExisting", 0, 0)
+		reuse_block.model_path = os.path.join(temp_dir, "ReuseExisting.cmd")
+
+		reuse_counts = cs.apply_coupled_structure(
+			reuse_block,
+			reuse_structure,
+			copy_existing=True,
+		)
+		reuse_archive = os.path.join(temp_dir, "ReuseExisting_QueueReuse.amd")
+
+		check("existing archive copied", os.path.isfile(reuse_archive))
+		check(
+			"existing archive apply counts",
+			reuse_counts == (1, 0),
+			reuse_counts,
+		)
+		check(
+			"existing archive source preserved",
+			os.path.exists(copy_source_archive),
+		)
+		check(
+			"existing archive copied submodel",
+			reuse_structure["submodels"][0]["archive"] == reuse_archive,
+		)
+
+		### an existing library model can be copied next to the coupled model
+		copied_structure = structure_for(catalog)
+		copied_block = make_container("CopyExistingAI", 1, 1)
+		copied_block.model_path = os.path.join(temp_dir, "CopyExistingAI.cmd")
+
+		copied_counts = cs.apply_coupled_structure(
+			copied_block,
+			copied_structure,
+			copy_existing=True,
+		)
+		copied_source = os.path.join(temp_dir, "CopyExistingAI_Src.py")
+		copied_sink = os.path.join(temp_dir, "CopyExistingAI_Snk.py")
+
+		check(
+			"existing models copied",
+			os.path.isfile(copied_source) and os.path.isfile(copied_sink),
+		)
+		check(
+			"existing model copy apply counts",
+			copied_counts == (2, 3),
+			copied_counts,
+		)
+		check(
+			"submodel points at its copy",
+			copied_structure["submodels"][0]["python_path"] == copied_source,
+		)
+		check(
+			"library models preserved",
+			os.path.isfile(source_py) and os.path.isfile(sink_py),
+		)
+
 	finally:
 		shutil.rmtree(temp_dir, ignore_errors=True)
 
