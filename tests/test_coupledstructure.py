@@ -972,6 +972,140 @@ def test_apply_rejects_non_dict():
 	print("OK test_apply_rejects_non_dict")
 
 
+### Copy of the existing atomic models ----------------------------------
+def test_existing_atomic_submodels():
+	structure = {
+		"submodels": [
+			{"label": "Queue", "generate": "existing", "kind": "atomic"},
+			{"label": "Line", "generate": "existing", "kind": "coupled"},
+			{"label": "Form", "generate": "behavior"},
+			{"label": "Empty", "generate": "stub"},
+		]
+	}
+
+	assert cs.existing_atomic_submodels(structure) == ["Queue"]
+
+	### a model already copied next to the coupled model is left out
+	structure["submodels"][0]["archive"] = os.path.join("out", "Line_Queue.amd")
+	structure["submodels"][0]["python_path"] = os.path.join(
+		"out", "Line_Queue.amd", "Queue.py"
+	)
+	assert (
+		cs.existing_atomic_submodels(structure, os.path.abspath("out"), "Line") == []
+	)
+
+	print("OK test_existing_atomic_submodels")
+
+
+def test_copy_existing_submodel_archive():
+	temp_dir = tempfile.mkdtemp()
+
+	try:
+		source_dir = os.path.join(temp_dir, "library")
+		output_dir = os.path.join(temp_dir, "models")
+		os.makedirs(source_dir)
+		os.makedirs(output_dir)
+
+		source = os.path.join(source_dir, "Queue.amd")
+
+		with zipfile.ZipFile(source, "w") as zf:
+			zf.writestr("Queue.py", "class Queue:\n\tpass\n")
+			zf.writestr("DEVSimPyModel.dat", b"data")
+			zf.writestr("queue_config.json", b"{}")
+
+		submodel = {
+			"label": "Queue",
+			"generate": "existing",
+			"kind": "atomic",
+			"archive": source,
+			"python_path": os.path.join(source, "Queue.py"),
+		}
+
+		copied = cs._copy_existing_submodel(submodel, output_dir, "Line")
+
+		assert copied == os.path.join(output_dir, "Line_Queue.amd")
+		assert os.path.isfile(copied)
+		assert submodel["archive"] == copied
+		assert submodel["python_path"] == os.path.join(copied, "Queue.py")
+
+		with zipfile.ZipFile(copied) as zf:
+			assert "Queue.py" in zf.namelist()
+			assert "queue_config.json" in zf.namelist()
+			assert zf.read("queue_config.json") == b"{}"
+
+		### the original is untouched
+		assert os.path.isfile(source)
+		assert os.path.getsize(source) == os.path.getsize(copied)
+
+		### a second call does not copy the copy again
+		assert cs._copy_existing_submodel(submodel, output_dir, "Line") is None
+		assert not os.path.exists(os.path.join(output_dir, "Line_Queue_2.amd"))
+	finally:
+		shutil.rmtree(temp_dir, ignore_errors=True)
+
+	print("OK test_copy_existing_submodel_archive")
+
+
+def test_copy_existing_submodel_python_file():
+	temp_dir = tempfile.mkdtemp()
+
+	try:
+		source = os.path.join(temp_dir, "Queue.py")
+
+		with open(source, "w", encoding="utf-8") as stream:
+			stream.write("class Queue:\n\tpass\n")
+
+		output_dir = os.path.join(temp_dir, "models")
+		os.makedirs(output_dir)
+
+		submodel = {
+			"label": "Queue",
+			"generate": "existing",
+			"kind": "atomic",
+			"archive": "",
+			"python_path": source,
+		}
+
+		copied = cs._copy_existing_submodel(submodel, output_dir, "Line")
+
+		assert copied == os.path.join(output_dir, "Line_Queue.py")
+		assert os.path.isfile(copied)
+		assert submodel["python_path"] == copied
+	finally:
+		shutil.rmtree(temp_dir, ignore_errors=True)
+
+	print("OK test_copy_existing_submodel_python_file")
+
+
+def test_copy_existing_submodel_skips_coupled():
+	temp_dir = tempfile.mkdtemp()
+
+	try:
+		source = os.path.join(temp_dir, "Sub.cmd")
+
+		with open(source, "wb") as stream:
+			stream.write(b"not an archive")
+
+		submodel = {
+			"label": "Sub",
+			"generate": "existing",
+			"kind": "coupled",
+			"archive": source,
+			"python_path": os.path.join(source, "Sub.py"),
+		}
+
+		assert (
+			cs._copy_existing_submodel(
+				submodel, os.path.join(temp_dir, "models"), "Line"
+			)
+			is None
+		)
+	finally:
+		shutil.rmtree(temp_dir, ignore_errors=True)
+
+	print("OK test_copy_existing_submodel_skips_coupled")
+
+
 if __name__ == "__main__":
 	print("Running Coupled Structure tests...\n")
 
@@ -1016,5 +1150,9 @@ if __name__ == "__main__":
 	test_prepare_generated_submodel_renames_ai_class()
 	test_prepare_copied_submodel_preserves_library_assets()
 	test_apply_rejects_non_dict()
+	test_existing_atomic_submodels()
+	test_copy_existing_submodel_archive()
+	test_copy_existing_submodel_python_file()
+	test_copy_existing_submodel_skips_coupled()
 
 	print("\nAll tests passed!")

@@ -1234,8 +1234,18 @@ class ModelGeneratorWizard(Wizard):
 
 		from CoupledStructure import CoupledStructureError, apply_coupled_structure
 
+		ses_plugin = self.ses_plugin or _ses_generator_module()
+		copy_existing = False
+
+		if ses_plugin is not None and hasattr(ses_plugin, "plugin_config"):
+			copy_existing = bool(ses_plugin.plugin_config().get("copy_existing"))
+
 		try:
-			result = apply_coupled_structure(block, structure)
+			result = apply_coupled_structure(
+				block,
+				structure,
+				copy_existing=copy_existing,
+			)
 		except CoupledStructureError as error:
 			message = _("The coupled model structure could not be applied:\n%s") % error
 			sys.stderr.write(message + "\n")

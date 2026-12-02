@@ -44,7 +44,9 @@
 # through the Config function that DEVSimPy calls) and stored in
 # "ses_generator.cfg" next to this module: the ontology and the attached files
 # can be disabled (their rows are hidden and their content is not sent to the
-# AI) and the default output folder can be changed. The file is plain text and
+# AI), the existing atomic models reused by a coupled model can always be
+# copied next to it (otherwise the assistant asks on each generation) and the
+# default output folder can be changed. The file is plain text and
 # can also be edited by hand; SES_GENERATOR_CONFIG points to another file when
 # the plug-in directory is read only.
 #
@@ -4395,11 +4397,18 @@ def _refresh_canvas(block, canvas=None):
 		refresh()
 
 
-def apply_structure_to_block(block, structure, canvas=None):
+def apply_structure_to_block(block, structure, canvas=None, copy_existing=False):
 	"""Populate ``block`` with ``structure``.
 
 	The ports missing from the block are added first, so a structure that
 	declares more ports than the block still applies.
+
+	Args:
+		block: Coupled model block to fill.
+		structure (dict): Normalized coupled structure.
+		canvas: Diagram canvas to refresh, if any.
+		copy_existing (bool): Copy the existing atomic models next to the
+			coupled model instead of linking the originals.
 
 	Returns:
 		tuple: ``(submodels, connections, added_inputs, added_outputs)``.
@@ -4412,7 +4421,11 @@ def apply_structure_to_block(block, structure, canvas=None):
 		int(structure.get("outputs") or 0),
 	)
 
-	submodels, connections = apply_coupled_structure(block, structure)
+	submodels, connections = apply_coupled_structure(
+		block,
+		structure,
+		copy_existing=copy_existing,
+	)
 
 	_refresh_canvas(block, canvas)
 
@@ -4492,6 +4505,7 @@ PLUGIN_CONFIG_FILENAME = "ses_generator.cfg"
 DEFAULT_PLUGIN_CONFIG = {
 	"ontology": True,
 	"attachments": True,
+	"copy_existing": False,
 	"output_dir": "",
 }
 
@@ -4566,7 +4580,7 @@ def load_plugin_config(path=None):
 		key = key.strip().lower()
 		value = value.strip()
 
-		if key in ("ontology", "attachments"):
+		if key in ("ontology", "attachments", "copy_existing"):
 			config[key] = _config_flag(value, DEFAULT_PLUGIN_CONFIG[key])
 		elif key == "output_dir":
 			config["output_dir"] = value
@@ -4612,6 +4626,9 @@ def save_plugin_config(config):
 		"attachments": _config_flag(
 			config.get("attachments"), DEFAULT_PLUGIN_CONFIG["attachments"]
 		),
+		"copy_existing": _config_flag(
+			config.get("copy_existing"), DEFAULT_PLUGIN_CONFIG["copy_existing"]
+		),
 		"output_dir": str(config.get("output_dir") or "").strip(),
 	}
 
@@ -4626,10 +4643,12 @@ def save_plugin_config(config):
 		"#\n"
 		"# ontology = yes|no        allow an ontology file in the request\n"
 		"# attachments = yes|no     allow PDF, text and image files\n"
+		"# copy_existing = yes|no   always copy the existing atomic models\n"
 		"# output_dir = <folder>    default folder of the generated models\n"
 		"\n"
 		f"ontology = {'yes' if merged['ontology'] else 'no'}\n"
 		f"attachments = {'yes' if merged['attachments'] else 'no'}\n"
+		f"copy_existing = {'yes' if merged['copy_existing'] else 'no'}\n"
 		f"output_dir = {merged['output_dir']}\n"
 	)
 
@@ -4830,12 +4849,20 @@ def _canvas_position(canvas, block, position):
 	return max(0, int(x)), max(0, int(y))
 
 
-def finalize_pending_block(block, structure, canvas=None, position=None):
+def finalize_pending_block(block, structure, canvas=None, position=None, copy_existing=False):
 	"""Create the archive of ``block``, fill it and add it to ``canvas``.
 
 	The name chosen by the AI becomes the label of the block, the name of
 	its archive and the name of its Python class, because DEVSimPy requires
 	them to match.
+
+	Args:
+		block: Coupled model block to create.
+		structure (dict): Normalized coupled structure.
+		canvas: Diagram canvas to refresh, if any.
+		position: Requested position of the block on the canvas.
+		copy_existing (bool): Copy the existing atomic models next to the
+			coupled model instead of linking the originals.
 
 	Returns:
 		tuple: ``(submodels, connections, added_inputs, added_outputs)``.
@@ -4859,7 +4886,11 @@ def finalize_pending_block(block, structure, canvas=None, position=None):
 		int(structure.get("outputs") or 0),
 	)
 
-	submodels, connections = apply_coupled_structure(block, structure)
+	submodels, connections = apply_coupled_structure(
+		block,
+		structure,
+		copy_existing=copy_existing,
+	)
 
 	_write_model_archive(
 		archive,
@@ -6576,8 +6607,9 @@ PLUGIN_DESCRIPTION = (
 	"text in the 'LLM performance' tab;\n"
 	"- choose the archive destination in the final step of the model "
 	"wizard when creating a coupled model;\n"
-	"- enable or disable the ontology and the attached files, and set "
-	"the default output folder, in the plug-in settings (from the "
+	"- enable or disable the ontology and the attached files, always copy "
+	"the existing atomic models into the coupled model, and set the "
+	"default output folder, in the plug-in settings (from the "
 	"assistant or from the 'Properties' button of the Preferences "
 	"Manager, Plug-ins tab); the settings are stored in "
 	"'ses_generator.cfg' next to the plug-in, so no DEVSimPy file is "
@@ -6674,6 +6706,31 @@ class SESGeneratorSettingsDialog(wx.Dialog):
 
 		main_sizer.Add(
 			inputs_box,
+			flag=wx.EXPAND | wx.LEFT | wx.RIGHT,
+			border=10,
+		)
+
+		### existing atomic models ---------------------------------------
+		models_static = wx.StaticBox(panel, label=_("Existing atomic models"))
+		models_box = wx.StaticBoxSizer(models_static, wx.VERTICAL)
+
+		self.copy_existing_check = wx.CheckBox(
+			models_static,
+			label=_("Always copy the existing atomic models into the coupled model"),
+		)
+		self.copy_existing_check.SetValue(bool(self.config.get("copy_existing", False)))
+		self.copy_existing_check.SetToolTip(
+			_(
+				"When a coupled model reuses an atomic model of the library, a "
+				"copy is written next to the coupled model so the original is "
+				"left unchanged. When the option is disabled the assistant asks "
+				"on each generation."
+			)
+		)
+		models_box.Add(self.copy_existing_check, flag=wx.EXPAND | wx.ALL, border=5)
+
+		main_sizer.Add(
+			models_box,
 			flag=wx.EXPAND | wx.LEFT | wx.RIGHT,
 			border=10,
 		)
@@ -6811,6 +6868,7 @@ class SESGeneratorSettingsDialog(wx.Dialog):
 		config = {
 			"ontology": bool(self.ontology_check.GetValue()),
 			"attachments": bool(self.attachments_check.GetValue()),
+			"copy_existing": bool(self.copy_existing_check.GetValue()),
 			"output_dir": str(self.config.get("output_dir") or "").strip(),
 		}
 
@@ -8940,6 +8998,56 @@ class SESAssistantDialog(wx.Dialog):
 		self._thread = threading.Thread(target=worker, daemon=True)
 		self._thread.start()
 
+	def _copy_target(self):
+		"""Return the folder and the name of the coupled model being built."""
+		archive = self._archive()
+
+		if not archive and self.create:
+			name = _identifier(
+				str((self.structure or {}).get("name") or self._model_name() or "CoupledModel")
+			)
+			archive = os.path.join(self.output_dir, f"{name}.cmd")
+
+		if not archive:
+			return self.output_dir, self._model_name()
+
+		return (
+			os.path.dirname(os.path.abspath(archive)) or self.output_dir,
+			os.path.splitext(os.path.basename(archive))[0],
+		)
+
+	def _ask_copy_existing(self, labels):
+		"""Ask whether the existing atomic models must be copied.
+
+		Returns:
+			bool: True to copy, False to link the originals, ``None`` when
+			the user cancelled the generation.
+		"""
+		names = "\n".join(f"- {label}" for label in labels)
+
+		dialog = wx.MessageDialog(
+			self,
+			_(
+				"The coupled model reuses existing atomic models:\n\n"
+				"{models}\n\n"
+				"Do you want to copy them into the coupled model folder?\n\n"
+				"Yes: copy the models; the originals are left unchanged.\n"
+				"No: link the existing models."
+			).format(models=names),
+			_("SES Generator"),
+			wx.YES_NO | wx.CANCEL | wx.ICON_QUESTION,
+		)
+
+		try:
+			answer = dialog.ShowModal()
+		finally:
+			dialog.Destroy()
+
+		if answer == wx.ID_CANCEL:
+			return None
+
+		return answer == wx.ID_YES
+
 	def _on_structure_ready(self, structure, prompt, errors):
 		"""Apply a generated coupled structure to the block."""
 		if self._closing:
@@ -8981,6 +9089,27 @@ class SESAssistantDialog(wx.Dialog):
 		self.generation_log.update("apply", STEP_RUNNING)
 
 		created = self.create
+		copy_existing = bool(self.settings.get("copy_existing"))
+
+		if not copy_existing:
+			from CoupledStructure import existing_atomic_submodels
+
+			base_dir, coupled_stem = self._copy_target()
+			labels = existing_atomic_submodels(structure, base_dir, coupled_stem)
+
+			if labels:
+				answer = self._ask_copy_existing(labels)
+
+				if answer is None:
+					self.generation_log.update(
+						"apply",
+						STEP_SKIPPED,
+						_("Stopped by the user: the model was not built."),
+					)
+					self._set_busy(False, _("The coupled model was not built."))
+					return
+
+				copy_existing = answer
 
 		try:
 			if created:
@@ -8989,6 +9118,7 @@ class SESAssistantDialog(wx.Dialog):
 					structure,
 					self.canvas,
 					self.position,
+					copy_existing=copy_existing,
 				)
 				### the block now lives in the diagram: later runs update it
 				self.create = False
@@ -8996,7 +9126,10 @@ class SESAssistantDialog(wx.Dialog):
 				self._can_choose_output = False
 			else:
 				submodels, connections, added_inputs, added_outputs = apply_structure_to_block(
-					self.block, structure, self.canvas
+					self.block,
+					structure,
+					self.canvas,
+					copy_existing=copy_existing,
 				)
 		except Exception as error:
 			self.generation_log.update("apply", STEP_FAILED, str(error))
@@ -11115,11 +11248,17 @@ def _self_test():
 			assert missing == DEFAULT_PLUGIN_CONFIG
 			assert plugin_config()["ontology"] is True
 			assert plugin_config()["attachments"] is True
+			assert plugin_config()["copy_existing"] is False
 			assert plugin_config()["output_dir"] == ""
 
 			assert (
 				save_plugin_config(
-					{"ontology": False, "attachments": False, "output_dir": directory}
+					{
+						"ontology": False,
+						"attachments": False,
+						"copy_existing": True,
+						"output_dir": directory,
+					}
 				)
 				== config_path
 			)
@@ -11127,6 +11266,7 @@ def _self_test():
 			assert load_plugin_config() == {
 				"ontology": False,
 				"attachments": False,
+				"copy_existing": True,
 				"output_dir": directory,
 			}
 			assert plugin_config()["ontology"] is False
@@ -11137,12 +11277,14 @@ def _self_test():
 
 			assert "ontology = no" in text
 			assert "attachments = no" in text
+			assert "copy_existing = yes" in text
 
 			with open(config_path, "w", encoding="utf-8") as stream:
 				stream.write(
 					"# hand written settings\n"
 					"ontology = YES\n"
 					"attachments: off\n"
+					"copy_existing = yes\n"
 					"unknown = 1\n"
 					"output_dir = C:\\models\\#1\n"
 				)
@@ -11152,12 +11294,14 @@ def _self_test():
 			assert edited["ontology"] is True
 			### a line without '=' is ignored: the default is kept
 			assert edited["attachments"] is True
+			assert edited["copy_existing"] is True
 			assert edited["output_dir"] == "C:\\models\\#1"
 
 			### the cached configuration notices the hand edit by itself
 			assert plugin_config() == {
 				"ontology": True,
 				"attachments": True,
+				"copy_existing": True,
 				"output_dir": "C:\\models\\#1",
 			}
 

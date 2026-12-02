@@ -73,6 +73,7 @@ mypy-report.txt
 *.vspx
 *.ilk
 *.pdb
+supervisord.conf
 
 #################
 # OS
