@@ -72,6 +72,30 @@ def HasActiveChild(L:list)->bool:
 def terminate_never(model, clock):
 	return False
 
+def _apply_resume_snapshot(simulator, model):
+	"""Apply a suspended-simulation snapshot to *model*, if any.
+
+	Returns the snapshot when the simulation must resume at its clock, or
+	``None`` for a fresh simulation (including the replay fallback).
+	"""
+
+	snapshot = getattr(simulator, "snapshot", None)
+	if not snapshot:
+		return None
+
+	if snapshot.get("mode") != "exact":
+		### replay fallback: let the strategy initialize from t=0
+		simulator.snapshot = None
+		return None
+
+	from SimulationSnapshot import apply_snapshot
+
+	apply_snapshot(model, snapshot)
+
+	### a snapshot is only consumed once
+	simulator.snapshot = None
+	return snapshot
+
 class OriginalPyDEVSSimStrategy(SimStrategy):
 	""" Original strategy for PyDEVS simulation.
 	"""
@@ -92,11 +116,24 @@ class OriginalPyDEVSSimStrategy(SimStrategy):
 		model = self._simulator.getMaster()
 		send = self._simulator.send
 
-		# Initialize the model --- set the simulation clock to 0.
-		send(model, (0, [], 0))
+		# Initialize the model --- set the simulation clock to 0, unless the
+		# simulation is resumed from a suspended-simulation snapshot.
+		snapshot = _apply_resume_snapshot(self._simulator, model)
+		if snapshot is None:
+			send(model, (0, [], 0))
+		else:
+			clock = snapshot.get("clock")
+			if clock is None:
+				clock = model.myTimeAdvance
 
 		# Main loop repeatedly sends $(*,\,t)$ messages to the model's root DEVS.
-		while clock <= T:
+		while clock <= T and not self._simulator.end_flag:
+
+			### optional suspend (also used to capture a snapshot)
+			if self._simulator.thread_suspend:
+				while self._simulator.thread_suspend:
+					self._simulator._on_suspend_point(clock)
+					time.sleep(1.0)
 
 			send(model, (1, model.immChildren, clock))
 			clock = model.myTimeAdvance
@@ -125,10 +162,16 @@ class BagBasedPyDEVSSimStrategy(SimStrategy):
 		send = self._simulator.send
 		#clock = master.myTimeAdvance
 
-		# Initialize the model --- set the simulation clock to 0.
-		send(master, (0, [], 0))
-
-		clock = master.myTimeAdvance
+		# Initialize the model --- set the simulation clock to 0, unless the
+		# simulation is resumed from a suspended-simulation snapshot.
+		snapshot = _apply_resume_snapshot(self._simulator, master)
+		if snapshot is None:
+			send(master, (0, [], 0))
+			clock = master.myTimeAdvance
+		else:
+			clock = snapshot.get("clock")
+			if clock is None:
+				clock = master.myTimeAdvance
 
 		### ref to cpu time evaluation
 		t_start = time.time()
@@ -149,6 +192,8 @@ class BagBasedPyDEVSSimStrategy(SimStrategy):
 			elif self._simulator.thread_suspend:
 				### Optional suspend
 				while self._simulator.thread_suspend:
+					### capture a snapshot at this consistent point, if requested
+					self._simulator._on_suspend_point(clock)
 					time.sleep(1.0)
 					old_cpu_time = self._simulator.cpu_time
 					t_start = time.time()
@@ -440,6 +485,9 @@ class DirectCouplingPyDEVSSimStrategy(SimStrategy):
 		### if suspend, we could store the future ref
 		old_cpu_time = 0
 
+		### restore a suspended simulation (after setAtomicModels reset the models)
+		_apply_resume_snapshot(self._simulator, self.master)
+
 		### stopping condition depend on the ntl (no time limit for the simulation)
 		condition = lambda clk: HasActiveChild(getFlatPriorityList(self.master, [])) if self._simulator.ntl else clk <= T
 
@@ -457,6 +505,8 @@ class DirectCouplingPyDEVSSimStrategy(SimStrategy):
 			elif self._simulator.thread_suspend:
 			### Optional suspend
 				while self._simulator.thread_suspend:
+					### capture a snapshot at this consistent point, if requested
+					self._simulator._on_suspend_point(self.ts.Get())
 					time.sleep(1.0)
 					old_cpu_time = self._simulator.cpu_time
 					t_start = time.time()

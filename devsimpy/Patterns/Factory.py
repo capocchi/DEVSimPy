@@ -74,9 +74,22 @@ def elapsed_since(start_time):  # noqa: F811
 	return time.time() - start_time
 
 
-def simulator_factory(model, strategy, prof, ntl, verbose, dynamic_structure_flag, real_time_flag):
+def simulator_factory(
+	model,
+	strategy,
+	prof,
+	ntl,
+	verbose,
+	dynamic_structure_flag,
+	real_time_flag,
+	snapshot=None,
+):
 	"""Preventing direct creation for Simulator
 	disallow direct access to the classes
+
+	``snapshot`` is an optional suspended-simulation payload (see
+	``SimulationSnapshot.py``).  When given, the selected strategy resumes the
+	simulation at the saved clock instead of re-initializing it at t=0.
 	"""
 
 	# ### find the correct simulator module depending on the
@@ -140,6 +153,7 @@ def simulator_factory(model, strategy, prof, ntl, verbose, dynamic_structure_fla
 			verbose=False,
 			dynamic_structure_flag=False,
 			real_time_flag=False,
+			snapshot=None,
 		):
 			"""Constructor."""
 			threading.Thread.__init__(self)
@@ -152,6 +166,16 @@ def simulator_factory(model, strategy, prof, ntl, verbose, dynamic_structure_fla
 			self.verbose = verbose
 			self.dynamic_structure_flag = dynamic_structure_flag
 			self.real_time_flag = real_time_flag
+
+			### suspended simulation payload (None for a fresh simulation)
+			self.snapshot = snapshot
+			self.kernel = DEFAULT_DEVS_DIRNAME  # type: ignore
+
+			### snapshot request protocol used to capture a consistent state
+			self.snapshot_request = threading.Event()
+			self.snapshot_ready = threading.Event()
+			self.snapshot_data = None
+			self.snapshot_error = None
 
 			# self.deamon = True
 
@@ -278,6 +302,8 @@ def simulator_factory(model, strategy, prof, ntl, verbose, dynamic_structure_fla
 				)
 
 			self.end_flag = True
+			### release the strategy if it is waiting in a suspend loop
+			self.thread_suspend = False
 
 		def set_sleep(self, sleeptime):
 			"""Set the sleep."""
@@ -296,10 +322,84 @@ def simulator_factory(model, strategy, prof, ntl, verbose, dynamic_structure_fla
 			"""Resume the Thread."""
 			self.thread_suspend = False
 
+		def _on_suspend_point(self, clock=None):
+			"""Called by a strategy when it reaches a suspend point.
+
+			The call happens between two simulation steps, so the model state
+			is consistent.  If a snapshot was requested, the state is captured
+			here (on the simulation thread) and handed back to the GUI thread.
+			"""
+
+			if not self.snapshot_request.is_set():
+				return
+
+			try:
+				from SimulationSnapshot import capture_snapshot
+
+				self.snapshot_data = capture_snapshot(
+					self.getMaster(),
+					clock=clock,
+					kernel=self.kernel,
+					settings=self.get_snapshot_settings(),
+				)
+			except Exception as error:
+				self.snapshot_error = error
+			finally:
+				self.snapshot_request.clear()
+				self.snapshot_ready.set()
+
+		def get_snapshot_settings(self):
+			"""Return the simulation settings stored in a snapshot."""
+
+			return {
+				"strategy": self.strategy,
+				"ntl": self.ntl,
+				"verbose": self.verbose,
+				"prof": self.prof,
+				"dynamic_structure": self.dynamic_structure_flag,
+				"real_time": self.real_time_flag,
+				"final_time": getattr(self.model, "FINAL_TIME", None),
+			}
+
+		def request_snapshot(self, timeout=15.0):
+			"""Suspend the simulation if needed and return its snapshot.
+
+			Raises :class:`TimeoutError` when the strategy does not reach a
+			suspend point in time, and re-raises the capture error, if any.
+			"""
+
+			if self.end_flag:
+				raise RuntimeError("the simulation is already finished")
+
+			### make sure the strategy will enter its suspend branch
+			self.thread_suspend = True
+			self.snapshot_data = None
+			self.snapshot_error = None
+			self.snapshot_ready.clear()
+			self.snapshot_request.set()
+
+			if not self.snapshot_ready.wait(timeout):
+				self.snapshot_request.clear()
+				raise TimeoutError("the simulation did not reach a suspend point")
+
+			if self.snapshot_error is not None:
+				error = self.snapshot_error
+				self.snapshot_error = None
+				raise error
+
+			return self.snapshot_data
+
 		def get_elapsed_time(self):
 			"""Retourne le temps écoulé depuis le début du thread."""
 			return elapsed_since(self.start_time)
 
 	return SimulationThread(
-		model, strategy, prof, ntl, verbose, dynamic_structure_flag, real_time_flag
+		model,
+		strategy,
+		prof,
+		ntl,
+		verbose,
+		dynamic_structure_flag,
+		real_time_flag,
+		snapshot,
 	)
