@@ -40,6 +40,7 @@ from PluginManager import PluginManager  # trigger_event, is_enable
 from Patterns.Strategy import *
 from Patterns import simulator_factory, get_process_memory, get_total_ram
 from Decorators import BuzyCursorNotification
+from SimulationSnapshot import delete_snapshot, save_snapshot
 
 import Container
 
@@ -423,6 +424,10 @@ class Base:
 		### current master for multi-simulation without simulationDialog reloading (show OnOk)
 		self.current_master = None
 
+		### suspended-simulation support (see SimulationSnapshot.py)
+		self.snapshot_target = None
+		self.resume_snapshot = None
+
 		# simulator strategy
 		self.selected_strategy = DEFAULT_SIM_STRATEGY  # type: ignore
 
@@ -507,6 +512,119 @@ class Base:
 
 	def GetMaster(self):
 		self.master  # noqa: B018
+
+	def SetSnapshotTarget(self, path):
+		"""Set the project file used to store a suspended simulation."""
+		self.snapshot_target = os.path.normpath(path) if path else None
+
+	def GetSnapshotTarget(self):
+		"""Return the project file associated with this simulation.
+
+		Falls back to the diagram that owns the master model, so that a
+		simulation started from the toolbar also knows where to save.
+		"""
+
+		if self.snapshot_target:
+			return self.snapshot_target
+
+		try:
+			diagram = self.master.getBlockModel()
+		except Exception:
+			diagram = None
+
+		while diagram is not None:
+			path = getattr(diagram, "last_name_saved", "")
+			if path:
+				return os.path.normpath(path)
+			diagram = getattr(diagram, "parent", None)
+
+		return None
+
+	def SetResumeSnapshot(self, snapshot):
+		"""Prepare this dialog to resume *snapshot* when Run is clicked."""
+
+		self.resume_snapshot = snapshot
+		if not snapshot:
+			return
+
+		settings = snapshot.get("settings") or {}
+
+		if "ntl" in settings:
+			self.SetNTL(bool(settings["ntl"]))
+		if settings.get("final_time") is not None:
+			self.SetTime(str(settings["final_time"]))
+		if settings.get("strategy"):
+			self.selected_strategy = settings["strategy"]
+			try:
+				self._cp.ch1.SetStringSelection(settings["strategy"])
+			except Exception:  # noqa: S110
+				pass
+
+		self.verbose = bool(settings.get("verbose", self.verbose))
+		self.prof = bool(settings.get("prof", self.prof))
+		self.dynamic_structure_flag = bool(
+			settings.get("dynamic_structure", self.dynamic_structure_flag)
+		)
+		self.real_time_flag = bool(settings.get("real_time", self.real_time_flag))
+
+		### keep the collapsible panel in sync
+		try:
+			for name, value in (
+				("check_prof", self.prof),
+				("check_ntl", self.ntl),
+				("verbose", self.verbose),
+				("dyn_struct", self.dynamic_structure_flag),
+				("real_time", self.real_time_flag),
+			):
+				widget = self._cp.FindWindowByName(name)
+				if widget is not None:
+					widget.SetValue(bool(value))
+		except Exception:  # noqa: S110
+			pass
+
+	def SaveSnapshot(self, show_error=True):
+		"""Suspend the running simulation and save it next to the project."""
+
+		target = self.GetSnapshotTarget()
+		if not target:
+			if show_error:
+				wx.MessageBox(
+					_(
+						"The simulation cannot be saved because the project has "
+						"not been saved yet.\nPlease save the diagram first."
+					),
+					_("Simulation Manager"),
+					wx.OK | wx.ICON_WARNING,
+				)
+			return False
+
+		if self.thread is None or self.thread.end_flag:
+			return False
+
+		try:
+			snapshot = self.thread.request_snapshot(timeout=15.0)
+		except Exception as error:
+			if show_error:
+				wx.MessageBox(
+					_("Unable to capture the simulation state:\n%s") % error,
+					_("Simulation Manager"),
+					wx.OK | wx.ICON_ERROR,
+				)
+			return False
+
+		snapshot["dsp_path"] = target
+		try:
+			save_snapshot(snapshot, project_path=target)
+		except Exception as error:
+			if show_error:
+				wx.MessageBox(
+					_("Unable to save the suspended simulation:\n%s") % error,
+					_("Simulation Manager"),
+					wx.OK | wx.ICON_ERROR,
+				)
+			return False
+
+		return True
 
 	def __do_layout(self):
 
@@ -660,6 +778,9 @@ class Base:
 
 		assert self.master is not None
 
+		### snapshot to resume, if the dialog was opened from a suspended one
+		resume_snapshot = self.resume_snapshot
+
 		if self._value.GetValidator().Validate(self._value) or self.ntl:
 			### pour prendre en compte les simulations multiples sans relancer un SimulationDialog
 			### si le thread n'est pas lancé (pas pendant un suspend)
@@ -734,8 +855,16 @@ class Base:
 					self.verbose,
 					self.dynamic_structure_flag,
 					self.real_time_flag,
+					snapshot=resume_snapshot,
 				)
 				self.thread.setName(self.title)
+
+				### a resumed snapshot is now held in memory: forget the file
+				if resume_snapshot:
+					self.resume_snapshot = None
+					target = resume_snapshot.get("dsp_path") or self.GetSnapshotTarget()
+					if target:
+						delete_snapshot(target)
 
 				### if simulation model has no connection or no generators, no need to simulate
 				if self.thread.end_flag:
@@ -967,29 +1096,61 @@ class Base:
 			pass
 
 	def OnQuit(self, event):
-		"""When the simulation are stopping."""
+		"""When the simulation window is closing."""
 
-		# if the simulation is running
-		if self.timer.IsRunning():
-			dial = wx.MessageDialog(
-				self,
-				_("Are you sure to stop simulation?"),
-				_("Simulation Manager"),
-				wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
-			)
-			self.thread.suspend()
-
-			### if user wants to stop simulation process
-			if dial.ShowModal() == wx.ID_YES:
-				self.thread.terminate(False)
-				self.PrepareDestroyWin()
-			else:
-				self.thread.resume_thread()
-
-		else:
+		running = self.thread is not None and not self.thread.end_flag
+		if not running:
 			self.PrepareDestroyWin()
+			if event is not None:
+				event.Skip()
+			return
 
-		event.Skip()
+		### freeze the simulation while the user decides
+		self.thread.suspend()
+		target = self.GetSnapshotTarget()
+
+		if target:
+			message = _(
+				"Do you want to suspend this simulation and save it so that it "
+				"can be resumed after DEVSimPy restarts?\n\n"
+				"Yes: suspend and save\n"
+				"No: stop without saving\n"
+				"Cancel: keep the simulation running"
+			)
+			style = wx.YES_NO | wx.CANCEL | wx.YES_DEFAULT | wx.ICON_QUESTION
+		else:
+			message = _(
+				"Do you want to stop the simulation?\n\n"
+				"The project must be saved before a simulation can be suspended.\n"
+				"No: keep the simulation running"
+			)
+			style = wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION
+
+		dial = wx.MessageDialog(self, message, _("Simulation Manager"), style)
+		answer = dial.ShowModal()
+		dial.Destroy()
+
+		if target:
+			if answer == wx.ID_CANCEL:
+				self.thread.resume_thread()
+				if event is not None:
+					event.Veto()
+				return
+			if answer == wx.ID_YES and not self.SaveSnapshot():
+				self.thread.resume_thread()
+				if event is not None:
+					event.Veto()
+				return
+		elif answer != wx.ID_YES:
+			self.thread.resume_thread()
+			if event is not None:
+				event.Veto()
+			return
+
+		self.thread.terminate(False)
+		self.PrepareDestroyWin()
+		if event is not None:
+			event.Skip()
 
 	def ErrorManager(self, msg):
 		"""An error is occurred."""

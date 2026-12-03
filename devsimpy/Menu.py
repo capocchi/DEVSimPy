@@ -63,6 +63,10 @@ ID_REDO = wx.ID_REDO
 ID_RECENT = wx.NewIdRef()
 ID_DELETE_RECENT = wx.NewIdRef()
 
+# Suspended simulation menu identifiers
+ID_RESTORE_SUSPENDED = wx.NewIdRef()
+ID_DELETE_SUSPENDED = wx.NewIdRef()
+
 # Show menu identifiers
 ID_SHOW_CONTROL = wx.NewIdRef()
 ID_SHOW_SHELL = wx.NewIdRef()
@@ -233,6 +237,18 @@ class FileMenu(Menu):
 			self.menu, ID_OPEN, _("&Open\tCtrl+O"), _("Open an existing diagram")
 		)
 		recentFile = wx.MenuItem(self.menu, ID_RECENT, _("Recent files"), _("Open recent files"))
+		restoreSuspended = wx.MenuItem(
+			self.menu,
+			ID_RESTORE_SUSPENDED,
+			_("Restore suspended simulation"),
+			_("Resume a simulation that was suspended before exiting DEVSimPy"),
+		)
+		deleteSuspended = wx.MenuItem(
+			self.menu,
+			ID_DELETE_SUSPENDED,
+			_("Delete suspended simulation"),
+			_("Delete the suspended-simulation snapshots"),
+		)
 		saveModel = wx.MenuItem(
 			self.menu, ID_SAVE, _("&Save\tCtrl+S"), _("Save the current diagram")
 		)
@@ -271,6 +287,8 @@ class FileMenu(Menu):
 		self.AppendItem(openModel)
 		recentFile.SetSubMenu(RecentFileMenu(parent).get())
 		self.AppendItem(recentFile)
+		self.AppendItem(restoreSuspended)
+		self.AppendItem(deleteSuspended)
 		self.AppendSeparator()
 
 		self.AppendItem(saveModel)
@@ -293,6 +311,8 @@ class FileMenu(Menu):
 		parent = parent.GetParent()
 		parent.Bind(wx.EVT_MENU, parent.OnNew, id=ID_NEW)
 		parent.Bind(wx.EVT_MENU, parent.OnOpenFile, id=ID_OPEN)
+		parent.Bind(wx.EVT_MENU, parent.OnRestoreSuspendedSimulation, id=ID_RESTORE_SUSPENDED)
+		parent.Bind(wx.EVT_MENU, parent.OnDeleteSuspendedSimulation, id=ID_DELETE_SUSPENDED)
 		parent.Bind(wx.EVT_MENU, parent.OnSaveFile, id=ID_SAVE)
 		parent.Bind(wx.EVT_MENU, parent.OnSaveAsFile, id=ID_SAVEAS)
 		parent.Bind(wx.EVT_MENU, parent.OnImportXMLSES, id=ID_IMPORTXMLSES)

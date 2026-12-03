@@ -131,6 +131,8 @@ import Container
 import Menu
 # import ReloadModule
 
+from SimulationSnapshot import delete_snapshot, discover_snapshots, load_snapshot_for
+
 from ImportLibrary import ImportLibrary
 from Reporter import ExceptionHook
 from PreferencesGUI import PreferencesGUI
@@ -891,6 +893,9 @@ class MainApplication(wx.Frame):
 		tb.Realize()
 
 		# self.SetToolBar(tb)
+
+		### offer to resume a simulation that was suspended before exiting
+		wx.CallAfter(self.CheckSuspendedSimulations)
 
 	def OnShowToolbarHelp(self, event):
 		"""Show help dialog about toolbar buttons"""
@@ -2131,6 +2136,194 @@ class MainApplication(wx.Frame):
 		parent = self.GetWindowByEvent(event)
 		diagram = self.GetDiagramByWindow(parent)
 		return diagram.OnSimulation(event)
+
+	def GetSnapshotSearchDirs(self):
+		"""Return the directories scanned for suspended simulations."""
+
+		directories = {os.getcwd()}
+		for path in getattr(self, "openFileList", []):
+			if path:
+				directories.add(os.path.dirname(os.path.normpath(path)))
+		return sorted(directories)
+
+	def FindOpenDiagram(self, project_path):
+		"""Return the open diagram whose file is *project_path* (or None)."""
+
+		target = os.path.normcase(os.path.normpath(project_path))
+		for index in range(self.nb2.GetPageCount()):
+			page = self.nb2.GetPage(index)
+			path = getattr(page, "last_name_saved", "")
+			if path and os.path.normcase(os.path.normpath(path)) == target:
+				return page
+		return None
+
+	def OnRestoreSuspendedSimulation(self, event):
+		"""Restore a suspended simulation chosen by the user."""
+
+		snapshots = discover_snapshots(self.GetSnapshotSearchDirs())
+		if not snapshots:
+			wx.MessageBox(
+				_("No suspended simulation was found."),
+				_("Suspended Simulation"),
+				wx.OK | wx.ICON_INFORMATION,
+			)
+			return
+
+		if len(snapshots) == 1:
+			selected = snapshots[0]
+		else:
+			labels = [os.path.basename(path) for path in snapshots]
+			dial = wx.SingleChoiceDialog(
+				self,
+				_("Select the suspended simulation to restore:"),
+				_("Suspended Simulation"),
+				labels,
+			)
+			if dial.ShowModal() != wx.ID_OK:
+				dial.Destroy()
+				return
+			selected = snapshots[dial.GetSelection()]
+			dial.Destroy()
+
+		self.RestoreSuspendedSimulation(selected)
+
+	def OnDeleteSuspendedSimulation(self, event):
+		"""Delete suspended-simulation snapshots."""
+
+		snapshots = discover_snapshots(self.GetSnapshotSearchDirs())
+		if not snapshots:
+			wx.MessageBox(
+				_("No suspended simulation was found."),
+				_("Suspended Simulation"),
+				wx.OK | wx.ICON_INFORMATION,
+			)
+			return
+
+		labels = [os.path.basename(path) for path in snapshots]
+		dial = wx.MultiChoiceDialog(
+			self,
+			_("Select the suspended simulation(s) to delete:"),
+			_("Suspended Simulation"),
+			labels,
+		)
+		if dial.ShowModal() != wx.ID_OK:
+			dial.Destroy()
+			return
+		selections = dial.GetSelections()
+		dial.Destroy()
+		for index in selections:
+			delete_snapshot(snapshots[index])
+
+		wx.MessageBox(
+			_("Suspended simulation snapshot(s) deleted."),
+			_("Suspended Simulation"),
+			wx.OK | wx.ICON_INFORMATION,
+		)
+
+	def CheckSuspendedSimulations(self):
+		"""Prompt for suspended simulations when the application starts."""
+
+		snapshots = discover_snapshots(self.GetSnapshotSearchDirs())
+		if not snapshots:
+			return
+
+		if len(snapshots) == 1:
+			label = os.path.basename(snapshots[0])
+			dial = wx.MessageDialog(
+				self,
+				_(
+					"A suspended simulation was found for '%s'.\n\n"
+					"Do you want to restore it?"
+				)
+				% label,
+				_("Suspended Simulation"),
+				wx.YES_NO | wx.YES_DEFAULT | wx.ICON_QUESTION,
+			)
+			answer = dial.ShowModal()
+			dial.Destroy()
+			if answer == wx.ID_YES:
+				self.RestoreSuspendedSimulation(snapshots[0])
+		else:
+			labels = [os.path.basename(path) for path in snapshots]
+			dial = wx.SingleChoiceDialog(
+				self,
+				_("Suspended simulations were found. Select one to restore:"),
+				_("Suspended Simulation"),
+				labels,
+			)
+			if dial.ShowModal() == wx.ID_OK:
+				self.RestoreSuspendedSimulation(snapshots[dial.GetSelection()])
+			dial.Destroy()
+
+	def RestoreSuspendedSimulation(self, project_path):
+		"""Open *project_path* and resume its suspended simulation."""
+
+		import SimulationGUI
+
+		try:
+			snapshot = load_snapshot_for(project_path)
+		except Exception as error:
+			wx.MessageBox(
+				_("Unable to load the suspended simulation:\n%s") % error,
+				_("Suspended Simulation"),
+				wx.OK | wx.ICON_ERROR,
+			)
+			return False
+
+		diagram = self.FindOpenDiagram(project_path)
+		if diagram is None:
+			diagram = Container.Diagram()
+			result = diagram.LoadFile(project_path)
+			if isinstance(result, Exception):
+				wx.MessageBox(
+					_("Unable to open %s:\n%s") % (project_path, result),
+					_("Suspended Simulation"),
+					wx.OK | wx.ICON_ERROR,
+				)
+				return False
+			self.nb2.AddEditPage(
+				os.path.splitext(os.path.basename(project_path))[0], diagram
+			)
+			self.EnableAbstractionButton()
+
+		### be explicit when the active kernel cannot restore the exact state
+		if snapshot.get("mode") != "exact":
+			wx.MessageBox(
+				_(
+					"The %s kernel cannot restore the exact state of the model.\n"
+					"The simulation will restart from the beginning with the "
+					"saved settings."
+				)
+				% snapshot.get("kernel", "selected"),
+				_("Suspended Simulation"),
+				wx.OK | wx.ICON_INFORMATION,
+			)
+
+		### rebuild a fresh model so that the snapshot is applied to clean instances
+		diagram.label = os.path.splitext(os.path.basename(project_path))[0]
+		diagram.Clean()
+		master = Container.Diagram.makeDEVSInstance(diagram)
+		if not master or isinstance(master, str):
+			wx.MessageBox(
+				_("Unable to build the model of the suspended simulation."),
+				_("Suspended Simulation"),
+				wx.OK | wx.ICON_ERROR,
+			)
+			return False
+
+		frame = SimulationGUI.SimulationDialog(
+			self,
+			wx.NewIdRef(),
+			_(" %s Simulator") % diagram.label,
+		)
+		frame.SetMaster(master)
+		frame.SetSnapshotTarget(project_path)
+		frame.SetResumeSnapshot(snapshot)
+		frame.Show()
+
+		### start the simulation once the frame is shown
+		wx.CallAfter(frame.OnOk, None)
+		return True
 
 	def OnLoadDiagram(self):
 		### load .dsp or empty on empty diagram
