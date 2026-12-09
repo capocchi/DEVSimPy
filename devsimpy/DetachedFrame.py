@@ -31,6 +31,7 @@ _ = wx.GetTranslation
 wx.ST_SIZEGRIP = wx.STB_SIZEGRIP
 
 import Container
+from DiagramLayout import compute_autolayout
 import Menu
 import PrintOut
 from Utilities import getTopLevelWindow, load_and_resize_image, FixedList
@@ -149,6 +150,14 @@ class DetachedFrame(wx.Frame, PrintOut.Printable):
 				clientData=self.canvas,
 			),
 			toolbar.AddTool(
+				Menu.ID_AUTOLAYOUT_DIAGRAM,
+				"",
+				load_and_resize_image("autolayout.png"),
+				wx.NullBitmap,
+				shortHelp=_("Autolayout"),
+				clientData=self.canvas,
+			),
+			toolbar.AddTool(
 				Menu.ID_ZOOMIN_DIAGRAM,
 				"",
 				load_and_resize_image("zoom+.png"),
@@ -218,10 +227,10 @@ class DetachedFrame(wx.Frame, PrintOut.Printable):
 		toolbar.EnableTool(wx.ID_UNDO, len(self.canvas.stockUndo) > 1)
 		toolbar.EnableTool(wx.ID_REDO, len(self.canvas.stockRedo) > 0)
 		toolbar.InsertSeparator(2)
-		toolbar.InsertSeparator(5)
-		toolbar.InsertSeparator(9)
-		toolbar.InsertSeparator(13)
-		toolbar.InsertSeparator(17)
+		toolbar.InsertSeparator(6)
+		toolbar.InsertSeparator(10)
+		toolbar.InsertSeparator(14)
+		toolbar.InsertSeparator(18)
 
 		toolbar.ToggleTool(self.toggle_list[0], 1)
 
@@ -265,7 +274,6 @@ class DetachedFrame(wx.Frame, PrintOut.Printable):
 				ID_DETACHED_INFO, "", load_and_resize_image("info.png"), shortHelp=_("Help")
 			)
 		)
-
 		toolbar.Realize()
 		self.SetToolBar(toolbar)
 
@@ -312,7 +320,65 @@ class DetachedFrame(wx.Frame, PrintOut.Printable):
 		self.Bind(wx.EVT_TOOL, self.OnSaveAsFile, id=Menu.ID_SAVEAS)
 		self.Bind(wx.EVT_TOOL, self.OnUndo, id=wx.ID_UNDO)
 		self.Bind(wx.EVT_TOOL, self.OnRedo, id=wx.ID_REDO)
+		self.Bind(wx.EVT_TOOL, self.OnAutoLayout, id=Menu.ID_AUTOLAYOUT_DIAGRAM)
 		self.Bind(wx.EVT_CLOSE, self.OnClose)
+
+	def OnAutoLayout(self, event):
+		"""Arrange diagram blocks by their connection flow."""
+		diagram = self.canvas.GetDiagram()
+		blocks = [
+			shape for shape in diagram.GetShapeList() if isinstance(shape, Container.Block)
+		]
+		if not blocks:
+			return
+
+		block_indexes = {block: index for index, block in enumerate(blocks)}
+		connections = []
+		for shape in diagram.GetShapeList():
+			if not isinstance(shape, Container.ConnectionShape) or not shape.input or not shape.output:
+				continue
+
+			source = block_indexes.get(shape.input[0])
+			target = block_indexes.get(shape.output[0])
+			if source is not None and target is not None:
+				connections.append((source, target))
+
+		geometry = [
+			(
+				min(block.x),
+				min(block.y),
+				max(block.x) - min(block.x),
+				max(block.y) - min(block.y),
+			)
+			for block in blocks
+		]
+		positions = compute_autolayout(geometry, connections)
+
+		moved = False
+		locked = 0
+		for block, (x, y) in zip(blocks, positions):
+			dx = x - min(block.x)
+			dy = y - min(block.y)
+			if not dx and not dy:
+				continue
+			if block.lock_flag:
+				locked += 1
+				continue
+
+			block.move(dx, dy)
+			moved = True
+
+		if not moved:
+			if locked:
+				self.statusbar.SetStatusText(_("Locked blocks were not moved"), 0)
+			return
+
+		diagram.modify = True
+		self.canvas.PushUndoState()
+		self.canvas.Refresh()
+		self.canvas.DiagramModified()
+		if locked:
+			self.statusbar.SetStatusText(_("Autolayout skipped locked blocks"), 0)
 
 	def OnUndo(self, event):
 		"""Undo the last operation of the detached diagram."""
