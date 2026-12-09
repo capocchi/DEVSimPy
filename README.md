@@ -111,6 +111,43 @@ python devsimpy-nogui.py -h
 
 > **Tip**: Use `.dsp` files as input (DEVS model format). Replace `test.dsp` with your model filename.
 
+### 🤖 AI Management (No GUI)
+
+The command line exposes the AI preferences of the graphical interface
+(`Preferences -> AI`): selecting the active provider, listing the models offered by
+that provider, choosing the model and setting the active API URL. These options work
+without a model file, so no `.dsp` argument is needed:
+
+```sh
+# List the supported providers, their active API URL and current model
+python devsimpy-nogui.py -ai_providers
+
+# List the models available from a provider
+python devsimpy-nogui.py -ai_provider Ollama -ai_models
+
+# Point LM Studio to another server, then list its models
+python devsimpy-nogui.py -ai_provider "LM Studio" -ai_api_url http://localhost:1234/v1 -ai_models
+
+# Configure ChatGPT and persist the selection in ~/.devsimpy
+python devsimpy-nogui.py -ai_provider ChatGPT -ai_api_key <key> -ai_model gpt-4.1-nano -ai_save
+
+# Show the active provider, model and API URL
+python devsimpy-nogui.py -ai_provider Ollama
+```
+
+| Option | Description |
+| --- | --- |
+| `-ai_provider PROVIDER` | Select the active provider (`ChatGPT`, `Ollama`, `LM Studio`, or `none`) |
+| `-ai_providers` | List the supported providers with their API URL and model |
+| `-ai_models` | List the models available from the active provider |
+| `-ai_model MODEL` | Select the model used by the active provider |
+| `-ai_api_url URL` | Set the active API URL of the active provider |
+| `-ai_api_key KEY` | Set the OpenAI API key used by ChatGPT |
+| `-ai_save` | Save the selection in the user configuration (`~/.devsimpy`) |
+
+The result is printed as JSON on standard output. When `-ai_save` is omitted the
+changes only apply to the current invocation.
+
 ## Documentation
 - **[DEVSimPy User Guide v2.8 (French)](http://portailweb.universita.corsica/stockage_public/portail/baaaaaes/files/DEVSimPy_guide_utilisateur.pdf)**
 - **[S. Toma Ph.D. Thesis (English)](https://hal.archives-ouvertes.fr/tel-01141844/document)** *(Winner of the 2014 DEVS PhD Dissertation Award)*
