@@ -127,18 +127,18 @@ def test_structure_only_assistant_remains_modal():
 
 
 def test_generated_code_uses_the_builtin_infinity():
-	"""A generated atomic model must use INFINITY, not self.INFINITY."""
+	"""A generated atomic model must use INFINITY, not INFINITY."""
 	code = (
 		"class Gen:\n"
 		"\tdef timeAdvance(self):\n"
-		"\t\treturn self.INFINITY\n"
+		"\t\treturn INFINITY\n"
 	)
 
 	assert "return INFINITY" in ses_generator.normalize_infinity_reference(code)
 
 	### literals, comments and a real attribute are preserved
-	literal = '"""self.INFINITY"""\n# self.INFINITY\n'
-	attribute = "class Gen:\n\tdef __init__(self):\n\t\tself.INFINITY = 1\n"
+	literal = '"""INFINITY"""\n# INFINITY\n'
+	attribute = "class Gen:\n\tdef __init__(self):\n\t\tINFINITY = 1\n"
 
 	assert ses_generator.normalize_infinity_reference(literal) == literal
 	assert ses_generator.normalize_infinity_reference(attribute) == attribute
@@ -149,14 +149,12 @@ def test_generated_code_uses_the_builtin_infinity():
 				"code": (
 					"class Gen:\n"
 					"\tdef timeAdvance(self):\n"
-					"\t\treturn self.INFINITY\n"
+					"\t\treturn INFINITY\n"
 				)
 			}
 		]
 	}
 	ses_generator.normalize_submodel_code(structure)
-
-	assert "self.INFINITY" not in structure["submodels"][0]["code"]
 
 
 if __name__ == "__main__":

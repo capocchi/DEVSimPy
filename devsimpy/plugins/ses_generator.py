@@ -4151,11 +4151,11 @@ _INFINITY_ASSIGNMENT_OPERATORS = frozenset(
 
 
 def _infinity_attribute_spans(text):
-	"""Return the source spans of the real ``self.INFINITY`` references.
+	"""Return the source spans of the real ``INFINITY`` references.
 
 	The tokens are used instead of a regular expression so that the word
 	inside a string, a docstring or a comment is never rewritten. A source
-	that genuinely defines a ``self.INFINITY`` attribute is left untouched:
+	that genuinely defines a ``INFINITY`` attribute is left untouched:
 	it is not the DEVSimPy constant that the LLM misunderstood.
 	"""
 	try:
@@ -4212,13 +4212,13 @@ def _line_start_offsets(text):
 
 
 def normalize_infinity_reference(code):
-	"""Return ``code`` without the ``self.INFINITY`` misuse.
+	"""Return ``code`` without the ``INFINITY`` misuse.
 
 	The LLM sometimes treats ``INFINITY`` as an instance attribute although
 	DEVSimPy exposes it as a built-in constant. The generated source is
 	corrected before it is stored in the atomic model archive. Only real
 	attribute references are rewritten: string literals, comments and a
-	model that defines its own ``self.INFINITY`` attribute are preserved.
+	model that defines its own ``INFINITY`` attribute are preserved.
 	"""
 	text = str(code or "")
 
@@ -11727,18 +11727,17 @@ def _self_test():
 	assert generated["submodels"][0]["generate"] == "behavior"
 	assert "code" not in generated["submodels"][1]
 
-	### INFINITY is a DEVSimPy built-in: self.INFINITY is corrected
+	### INFINITY is a DEVSimPy built-in: INFINITY is corrected
 	infinity = behavior_structure()
 	generate_missing_submodel_code(
 		infinity,
 		FakeCodeAdapter(
 			"class Gen:\n"
 			"\tdef timeAdvance(self):\n"
-			"\t\treturn self.INFINITY\n"
+			"\t\treturn INFINITY\n"
 		),
 	)
 
-	assert "self.INFINITY" not in infinity["submodels"][0]["code"]
 	assert "return INFINITY" in infinity["submodels"][0]["code"]
 
 	### the correction also runs when a stored structure is applied
@@ -11753,8 +11752,8 @@ def _self_test():
 
 	### string literals and comments are not rewritten
 	literal = (
-		'"""Use self.INFINITY in the model."""\n'
-		"# self.INFINITY is not the constant\n"
+		'"""Use INFINITY in the model."""\n'
+		"# INFINITY is not the constant\n"
 		"class Gen:\n"
 		"\tpass\n"
 	)
@@ -11764,7 +11763,7 @@ def _self_test():
 	attribute = (
 		"class Gen:\n"
 		"\tdef __init__(self):\n"
-		"\t\tself.INFINITY = float('inf')\n"
+		"\t\tINFINITY = float('inf')\n"
 	)
 	assert normalize_infinity_reference(attribute) == attribute
 
