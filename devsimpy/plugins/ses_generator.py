@@ -72,12 +72,14 @@ import builtins
 import gettext
 import html
 import inspect
+import io
 import json
 import os
 import re
 import sys
 import threading
 import time
+import tokenize
 import zipfile
 from datetime import datetime
 from functools import wraps
@@ -3351,6 +3353,51 @@ def coupled_prompt_from_ses(prompt, ses, attachments_text=""):
 	return "\n".join(lines)
 
 
+def coupled_prompt_without_ses(prompt, attachments_text="", experimental_frame=False):
+	"""Return the prompt asking for a coupled model without a SES.
+
+	The AI designs the structure directly from the request: the catalog of
+	the system message lists the models it can reuse or generate, so no
+	System Entity Structure has to be generated (and pruned) first.
+	"""
+	lines = [
+		(
+			"Create a DEVSimPy coupled model from the request below. No System "
+			"Entity Structure (SES) is used: design the structure directly."
+		),
+		"",
+		"Rules:",
+		"- Choose the atomic submodels from the catalog of the system message.",
+		(
+			"- Declare every submodel with its label, its behavior (or its "
+			"generate mode) and its input and output port counts."
+		),
+		(
+			"- Name the submodels after the parts of the system described by the "
+			"request and give them Python identifiers."
+		),
+		"- Keep the couplings and the port counts consistent with the request.",
+	]
+
+	attachments_text = str(attachments_text or "").strip()
+
+	if attachments_text:
+		lines += ["", attachments_text]
+
+	if experimental_frame:
+		lines += experimental_frame_coupling_section()
+
+	lines += [
+		"",
+		"User request:",
+		str(prompt or "").strip() or "Build the coupled model described by the request.",
+		"",
+		"Return only the JSON object described in the system message.",
+	]
+
+	return "\n".join(lines)
+
+
 def experimental_frame_coupling_section():
 	"""Return the instructions coupling the Experimental Frame to the system."""
 	return [
@@ -3932,6 +3979,72 @@ def generate_coupled_structure(
 	)
 
 
+def generate_coupled_structure_without_ses(
+	adapter,
+	prompt,
+	catalog=None,
+	model_name=None,
+	inputs=None,
+	outputs=None,
+	generate_atomic_code=True,
+	attachments_text="",
+	experimental_frame=False,
+	on_token=None,
+	stop_event=None,
+):
+	"""Generate and normalize a coupled structure without an SES.
+
+	The structure is designed directly from the request: the catalog of the
+	system message lists the models the AI can reuse or generate. When the
+	Experimental Frame is requested, its Generator, Acceptor and Transducer
+	are declared even if the AI forgot them.
+	"""
+	if adapter is None:
+		raise SESError(_("No AI provider is selected."))
+
+	from CoupledStructure import normalize_coupled_structure, parse_json_object
+
+	raw = adapter.generate_coupled_model_json(
+		coupled_prompt_without_ses(
+			prompt,
+			attachments_text=attachments_text,
+			experimental_frame=experimental_frame,
+		),
+		catalog=catalog,
+		model_name=model_name,
+		inputs=inputs,
+		outputs=outputs,
+		generate_atomic_code=generate_atomic_code,
+		on_token=on_token,
+		stop_event=stop_event,
+	)
+
+	structure = parse_json_object(raw)
+
+	if experimental_frame:
+		### a frame with no SES: the components are declared from their role
+		frame_ses = {
+			"name": "CoupledModel",
+			"aspects": [
+				{
+					"name": "ExperimentalFrameAspect",
+					"entities": [experimental_frame_entity()],
+				}
+			],
+			"multi_aspects": [],
+			"specializations": [],
+		}
+		structure = add_experimental_frame_submodels(structure, frame_ses)
+
+	return normalize_coupled_structure(
+		grow_declared_ports(structure, inputs=inputs, outputs=outputs),
+		catalog=catalog,
+		name=model_name,
+		inputs=inputs,
+		outputs=outputs,
+	)
+
+
 def generate_coupled_structure_from_pes(
 	adapter,
 	prompt,
@@ -4005,6 +4118,151 @@ def _submodel_generate_mode(submodel):
 	return GENERATE_ALIASES.get(mode, mode)
 
 
+### ``INFINITY`` is a DEVSimPy built-in constant, not a DomainBehavior attribute
+_INFINITY_TOKEN_IGNORED = frozenset(
+	{
+		tokenize.ENCODING,
+		tokenize.NL,
+		tokenize.NEWLINE,
+		tokenize.INDENT,
+		tokenize.DEDENT,
+		tokenize.COMMENT,
+	}
+)
+_INFINITY_ASSIGNMENT_OPERATORS = frozenset(
+	{
+		"=",
+		":=",
+		"+=",
+		"-=",
+		"*=",
+		"/=",
+		"//=",
+		"%=",
+		"**=",
+		"@=",
+		"&=",
+		"|=",
+		"^=",
+		">>=",
+		"<<=",
+	}
+)
+
+
+def _infinity_attribute_spans(text):
+	"""Return the source spans of the real ``self.INFINITY`` references.
+
+	The tokens are used instead of a regular expression so that the word
+	inside a string, a docstring or a comment is never rewritten. A source
+	that genuinely defines a ``self.INFINITY`` attribute is left untouched:
+	it is not the DEVSimPy constant that the LLM misunderstood.
+	"""
+	try:
+		tokens = [
+			item
+			for item in tokenize.generate_tokens(io.StringIO(text).readline)
+			if item.type not in _INFINITY_TOKEN_IGNORED
+		]
+	except (IndentationError, SyntaxError, tokenize.TokenError):
+		### the syntax repair happens before this helper: keep the source
+		return []
+
+	references = []
+	attribute_defined = False
+
+	for index in range(len(tokens) - 2):
+		first, second, third = tokens[index], tokens[index + 1], tokens[index + 2]
+
+		if (
+			first.type != tokenize.NAME
+			or first.string != "self"
+			or second.type != tokenize.OP
+			or second.string != "."
+			or third.type != tokenize.NAME
+			or third.string != "INFINITY"
+		):
+			continue
+
+		following = tokens[index + 3] if index + 3 < len(tokens) else None
+
+		if (
+			following is not None
+			and following.type == tokenize.OP
+			and following.string in _INFINITY_ASSIGNMENT_OPERATORS
+		):
+			attribute_defined = True
+			continue
+
+		references.append((first.start, third.end))
+
+	return [] if attribute_defined else references
+
+
+def _line_start_offsets(text):
+	"""Return the character offset of every line start of ``text``."""
+	offsets = [0]
+	total = 0
+
+	for line in text.split("\n"):
+		total += len(line) + 1
+		offsets.append(total)
+
+	return offsets
+
+
+def normalize_infinity_reference(code):
+	"""Return ``code`` without the ``self.INFINITY`` misuse.
+
+	The LLM sometimes treats ``INFINITY`` as an instance attribute although
+	DEVSimPy exposes it as a built-in constant. The generated source is
+	corrected before it is stored in the atomic model archive. Only real
+	attribute references are rewritten: string literals, comments and a
+	model that defines its own ``self.INFINITY`` attribute are preserved.
+	"""
+	text = str(code or "")
+
+	if "INFINITY" not in text:
+		return text
+
+	spans = _infinity_attribute_spans(text)
+
+	if not spans:
+		return text
+
+	offsets = _line_start_offsets(text)
+	pieces = []
+	cursor = 0
+
+	for (start_row, start_column), (end_row, end_column) in spans:
+		begin = offsets[start_row - 1] + start_column
+		end = offsets[end_row - 1] + end_column
+		pieces.append(text[cursor:begin])
+		pieces.append("INFINITY")
+		cursor = end
+
+	pieces.append(text[cursor:])
+
+	return "".join(pieces)
+
+
+def normalize_submodel_code(structure):
+	"""Replace ``self.INFINITY`` by ``INFINITY`` in every generated submodel."""
+	if not isinstance(structure, dict):
+		return structure
+
+	for submodel in structure.get("submodels") or []:
+		if not isinstance(submodel, dict):
+			continue
+
+		code = str(submodel.get("code") or "")
+
+		if code:
+			submodel["code"] = normalize_infinity_reference(code)
+
+	return structure
+
+
 def generate_missing_submodel_code(
 	structure,
 	adapter,
@@ -4024,6 +4282,9 @@ def generate_missing_submodel_code(
 
 	if not isinstance(structure, dict):
 		return structure
+
+	### a structure restored from a payload may still carry the misuse
+	normalize_submodel_code(structure)
 
 	coupled_name = str(structure.get("name") or "CoupledModel").strip()
 
@@ -4080,7 +4341,7 @@ def generate_missing_submodel_code(
 			submodel["generate"] = "stub"
 			continue
 
-		submodel["code"] = code
+		submodel["code"] = normalize_infinity_reference(code)
 
 	return structure
 
@@ -4414,6 +4675,9 @@ def apply_structure_to_block(block, structure, canvas=None, copy_existing=False)
 		tuple: ``(submodels, connections, added_inputs, added_outputs)``.
 	"""
 	from CoupledStructure import apply_coupled_structure
+
+	### a structure restored from a payload may still carry the misuse
+	normalize_submodel_code(structure)
 
 	added_inputs, added_outputs = ensure_ports(
 		block,
@@ -7001,7 +7265,6 @@ class SESAssistantDialog(wx.Dialog):
 	def _build_ui(self):
 		"""Create the widgets of the dialog."""
 		### the SES tree and the JSON tabs need room
-		screen_width, screen_height = wx.DisplaySize()
 		self.SetSize((940, 720))
 		self.SetMinSize((760, 560))
 
@@ -7044,12 +7307,6 @@ class SESAssistantDialog(wx.Dialog):
 			border=10,
 		)
 		self._refresh_output_label()
-
-		self.settings_button = wx.Button(panel, label=_("Settings..."), size=(110, 28))
-		self.settings_button.SetToolTip(
-			_("Choose whether an ontology and attached files may complete the request.")
-		)
-		self.settings_button.Bind(wx.EVT_BUTTON, self.on_edit_settings)
 
 		### the AI model can be changed without leaving the assistant
 		self.model_selector = ModelSelector(panel, on_change=self.on_model_changed)
@@ -7216,6 +7473,12 @@ class SESAssistantDialog(wx.Dialog):
 			ses_static,
 			label=_("Generate coupled model"),
 			size=(190, 30),
+		)
+		self.build_button.SetToolTip(
+			_(
+				"Build the coupled model from the PES, the SES or the request "
+				"alone: the SES is optional."
+			)
 		)
 		self.build_button.Bind(wx.EVT_BUTTON, self.on_generate_model)
 		toolbar.Add(self.build_button, flag=wx.RIGHT, border=8)
@@ -7671,11 +7934,16 @@ class SESAssistantDialog(wx.Dialog):
 		### Buttons ------------------------------------------------------
 		button_sizer = wx.BoxSizer(wx.HORIZONTAL)
 
-		button_sizer.Add(self.settings_button, flag=wx.RIGHT, border=8)
-
 		self.help_button = wx.Button(panel, label=_("Help"), size=(100, 32))
 		self.help_button.Bind(wx.EVT_BUTTON, self.on_help)
 		button_sizer.Add(self.help_button, flag=wx.RIGHT, border=8)
+
+		self.settings_button = wx.Button(panel, label=_("Settings..."), size=(100, 32))
+		self.settings_button.SetToolTip(
+			_("Choose whether an ontology and attached files may complete the request.")
+		)
+		self.settings_button.Bind(wx.EVT_BUTTON, self.on_edit_settings)
+		button_sizer.Add(self.settings_button, flag=wx.RIGHT, border=8)
 
 		button_sizer.AddStretchSpacer()
 
@@ -8788,14 +9056,19 @@ class SESAssistantDialog(wx.Dialog):
 		self._store_payload()
 
 	def on_generate_model(self, event):
-		"""Prune the SES into a coupled model and apply it to the block."""
+		"""Generate a coupled model from the SES, the PES or the request alone."""
 		if self._busy:
 			return
 
-		ses = self._current_ses()
+		### the SES is optional: an empty JSON tab builds the structure
+		### directly from the request, without generating or pruning an SES
+		ses = None
 
-		if ses is None:
-			return
+		if self.ses_text.GetValue().strip():
+			ses = self._current_ses()
+
+			if ses is None:
+				return
 
 		adapter = self._ensure_adapter()
 
@@ -8808,9 +9081,24 @@ class SESAssistantDialog(wx.Dialog):
 			)
 			return
 
+		### the request is shared by the SES, the PES and the direct paths
+		prompt = self.prompt_input.GetValue().strip()
+
+		if not prompt and ses is not None:
+			prompt = str(ses.get("description") or ses.get("name") or "")
+
+		if not prompt:
+			wx.MessageBox(
+				_("Describe the coupled model first."),
+				_("SES Generator"),
+				wx.OK | wx.ICON_INFORMATION,
+				self,
+			)
+			return
+
 		### the interactive pruning fixes the submodels: when the SES changed
 		### since the pruning, the PES is stale and the SES is used instead
-		pes = self._current_pes(ses)
+		pes = self._current_pes(ses) if ses is not None else None
 
 		if self.create:
 			message = _(
@@ -8823,7 +9111,19 @@ class SESAssistantDialog(wx.Dialog):
 				"by the generated model.\nContinue?"
 			).format(label=self._model_name())
 
-		if pes is not None:
+		if ses is None:
+			if self.create:
+				message = _(
+					"A new coupled model will be created in the diagram from the "
+					"request alone: no SES is used.\nContinue?"
+				)
+			else:
+				message = _(
+					"The content of the coupled model '{label}' will be replaced "
+					"by a model generated from the request alone: no SES is "
+					"used.\n\nContinue?"
+				).format(label=self._model_name())
+		elif pes is not None:
 			try:
 				pes_count = len(pes_submodels(pes))
 			except SESError as error:
@@ -8875,9 +9175,6 @@ class SESAssistantDialog(wx.Dialog):
 		if answer != wx.YES:
 			return
 
-		prompt = self.prompt_input.GetValue().strip() or str(
-			ses.get("description") or ses.get("name") or ""
-		)
 		generate_atomic_code = self.atomic_check.GetValue()
 		### the attached files complete the request of the coupled model too
 		attachments_text = self.attachments_prompt_text()
@@ -8916,11 +9213,14 @@ class SESAssistantDialog(wx.Dialog):
 					_("{count} model(s) available.").format(count=len(catalog)),
 				)
 
-				self._log_step(
-					"structure",
-					STEP_RUNNING,
-					_("Pruning the PES.") if pes is not None else _("Pruning the SES."),
-				)
+				if pes is not None:
+					detail = _("Pruning the PES.")
+				elif ses is not None:
+					detail = _("Pruning the SES.")
+				else:
+					detail = _("Generating the coupled structure from the request.")
+
+				self._log_step("structure", STEP_RUNNING, detail)
 
 				if pes is not None:
 					structure = generate_coupled_structure_from_pes(
@@ -8935,7 +9235,7 @@ class SESAssistantDialog(wx.Dialog):
 						attachments_text=attachments_text,
 						stop_event=self._stop_event,
 					)
-				else:
+				elif ses is not None:
 					structure = generate_coupled_structure(
 						traced,
 						prompt,
@@ -8948,6 +9248,22 @@ class SESAssistantDialog(wx.Dialog):
 						attachments_text=attachments_text,
 						stop_event=self._stop_event,
 					)
+				else:
+					structure = generate_coupled_structure_without_ses(
+						traced,
+						prompt,
+						catalog=catalog,
+						model_name=model_name,
+						inputs=inputs,
+						outputs=outputs,
+						generate_atomic_code=generate_atomic_code,
+						attachments_text=attachments_text,
+						experimental_frame=self.experimental_frame,
+						stop_event=self._stop_event,
+					)
+
+				### the generated atomic sources must use the built-in INFINITY
+				normalize_submodel_code(structure)
 
 				self._log_step(
 					"structure",
@@ -9436,8 +9752,11 @@ class SESAssistantDialog(wx.Dialog):
 				"the resulting PES, displayed in the 'PES' tab.\n\n"
 				"6. Click 'Generate coupled model': the coupled DEVS model is "
 				"generated from the PES when one was pruned (its submodels are "
-				"fixed), otherwise the AI prunes the SES itself. The structure "
-				"replaces the content of the selected coupled model block, or "
+				"fixed), otherwise the AI prunes the SES itself. The SES is "
+				"optional: with an empty 'SES (JSON)' tab the structure is "
+				"designed directly from the request, without any SES. The "
+				"structure replaces the content of the selected coupled model "
+				"block, or "
 				"creates a new coupled model block in the diagram when the "
 				"menu was opened on its background. The 'Generation steps' tab "
 				"follows the whole process (catalog, AI structure, atomic model "
@@ -11407,6 +11726,47 @@ def _self_test():
 	assert generated["submodels"][0]["code"] == "class Gen: pass\n"
 	assert generated["submodels"][0]["generate"] == "behavior"
 	assert "code" not in generated["submodels"][1]
+
+	### INFINITY is a DEVSimPy built-in: self.INFINITY is corrected
+	infinity = behavior_structure()
+	generate_missing_submodel_code(
+		infinity,
+		FakeCodeAdapter(
+			"class Gen:\n"
+			"\tdef timeAdvance(self):\n"
+			"\t\treturn self.INFINITY\n"
+		),
+	)
+
+	assert "self.INFINITY" not in infinity["submodels"][0]["code"]
+	assert "return INFINITY" in infinity["submodels"][0]["code"]
+
+	### the correction also runs when a stored structure is applied
+	restored = behavior_structure()
+	restored["submodels"][0]["code"] = (
+		"class Gen:\n"
+		"\tdef timeAdvance(self):\n"
+		"\t\treturn self . INFINITY\n"
+	)
+	normalize_submodel_code(restored)
+	assert "return INFINITY" in restored["submodels"][0]["code"]
+
+	### string literals and comments are not rewritten
+	literal = (
+		'"""Use self.INFINITY in the model."""\n'
+		"# self.INFINITY is not the constant\n"
+		"class Gen:\n"
+		"\tpass\n"
+	)
+	assert normalize_infinity_reference(literal) == literal
+
+	### a model that defines its own attribute keeps it
+	attribute = (
+		"class Gen:\n"
+		"\tdef __init__(self):\n"
+		"\t\tself.INFINITY = float('inf')\n"
+	)
+	assert normalize_infinity_reference(attribute) == attribute
 
 	with tempfile.TemporaryDirectory() as directory:
 		source_path = os.path.join(directory, "Queue.py")

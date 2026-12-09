@@ -791,6 +791,34 @@ def test_generate_submodel_code_uses_atomic_pipeline():
 	print("OK test_generate_submodel_code_uses_atomic_pipeline")
 
 
+def test_generate_submodel_code_repairs_malformed_answer():
+	class IndentedAdapter(DummyAtomicAdapter):
+		def generate_model_code(self, model_json=None, on_token=None, stop_event=None):
+			self.calls.append("code")
+			return (
+				"Here is the code:\n    ```python\n"
+				"    from DomainInterface import DomainBehavior\n\n\n"
+				"    class AiForm(DomainBehavior):\n"
+				"    \tdef __init__(self):\n"
+				"    \t\tDomainBehavior.__init__(self)\n"
+				"    ```"
+			)
+
+	adapter = IndentedAdapter()
+	submodel = {
+		"label": "Form",
+		"behavior": "converts colors into shapes",
+		"inputs": 1,
+		"outputs": 1,
+	}
+
+	code = cs.generate_submodel_code(submodel, "CoupledAI", adapter)
+
+	assert "class AiForm(DomainBehavior)" in code
+	compile(code, "CoupledAI_Form.py", "exec")
+	print("OK test_generate_submodel_code_repairs_malformed_answer")
+
+
 def test_generate_submodel_code_adapts_catalog_source():
 	temp_dir = tempfile.mkdtemp()
 
@@ -926,6 +954,70 @@ def test_prepare_generated_submodel_renames_ai_class():
 		shutil.rmtree(temp_dir, ignore_errors=True)
 
 	print("OK test_prepare_generated_submodel_renames_ai_class")
+
+
+def test_sanitize_generated_code_repairs_llm_defects():
+	code = cs.stub_atomic_code("Gen", 0, 1)
+	### a fenced block, indented and preceded by a sentence
+	defective = (
+		"Here is the atomic model:\n\n    ```python\n"
+		+ "\n".join("    " + line for line in code.splitlines())
+		+ "\n    ```"
+	)
+
+	fixed = cs.sanitize_generated_code(defective, class_name="Gen")
+
+	assert fixed
+	assert "class Gen(DomainBehavior)" in fixed
+	compile(fixed, "Gen.py", "exec")
+	print("OK test_sanitize_generated_code_repairs_llm_defects")
+
+
+def test_sanitize_generated_code_wraps_missing_class():
+	### the model forgot the class declaration and only returned the methods
+	code = (
+		"from DomainInterface import DomainBehavior\n\n\n"
+		"def __init__(self):\n"
+		"\tDomainBehavior.__init__(self)\n\n\n"
+		"def outputFnc(self):\n"
+		"\treturn {}\n"
+	)
+
+	fixed = cs.sanitize_generated_code(code, class_name="Wrapped")
+
+	assert fixed
+	assert "class Wrapped(DomainBehavior)" in fixed
+	compile(fixed, "Wrapped.py", "exec")
+	print("OK test_sanitize_generated_code_wraps_missing_class")
+
+
+def test_prepare_generated_submodel_falls_back_to_stub():
+	temp_dir = tempfile.mkdtemp()
+
+	try:
+		submodel = {
+			"label": "Broken",
+			"generate": "behavior",
+			"code": "This answer is not Python at all.",
+			"inputs": 1,
+			"outputs": 1,
+		}
+
+		archive, entry, code = cs._prepare_generated_submodel(
+			submodel, temp_dir, "CoupledAI"
+		)
+
+		### the coupled model is still built, with an empty atomic model
+		assert "class Broken(DomainBehavior)" in code
+		compile(code, entry, "exec")
+		assert submodel["model"] == "Broken"
+
+		with zipfile.ZipFile(archive) as zf:
+			assert entry in zf.namelist()
+	finally:
+		shutil.rmtree(temp_dir, ignore_errors=True)
+
+	print("OK test_prepare_generated_submodel_falls_back_to_stub")
 
 
 def test_prepare_copied_submodel_preserves_library_assets():
@@ -1144,10 +1236,14 @@ if __name__ == "__main__":
 	test_generated_submodel_class_name()
 	test_atomic_submodel_prompt()
 	test_generate_submodel_code_uses_atomic_pipeline()
+	test_generate_submodel_code_repairs_malformed_answer()
 	test_generate_submodel_code_adapts_catalog_source()
 	test_read_catalog_model_source_from_archive()
 	test_prepare_generated_submodel_writes_archive()
 	test_prepare_generated_submodel_renames_ai_class()
+	test_sanitize_generated_code_repairs_llm_defects()
+	test_sanitize_generated_code_wraps_missing_class()
+	test_prepare_generated_submodel_falls_back_to_stub()
 	test_prepare_copied_submodel_preserves_library_assets()
 	test_apply_rejects_non_dict()
 	test_existing_atomic_submodels()

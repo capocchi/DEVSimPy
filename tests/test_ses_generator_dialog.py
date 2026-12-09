@@ -126,8 +126,42 @@ def test_structure_only_assistant_remains_modal():
 	assert result["payload"] == dialog.generated_payload
 
 
+def test_generated_code_uses_the_builtin_infinity():
+	"""A generated atomic model must use INFINITY, not self.INFINITY."""
+	code = (
+		"class Gen:\n"
+		"\tdef timeAdvance(self):\n"
+		"\t\treturn self.INFINITY\n"
+	)
+
+	assert "return INFINITY" in ses_generator.normalize_infinity_reference(code)
+
+	### literals, comments and a real attribute are preserved
+	literal = '"""self.INFINITY"""\n# self.INFINITY\n'
+	attribute = "class Gen:\n\tdef __init__(self):\n\t\tself.INFINITY = 1\n"
+
+	assert ses_generator.normalize_infinity_reference(literal) == literal
+	assert ses_generator.normalize_infinity_reference(attribute) == attribute
+
+	structure = {
+		"submodels": [
+			{
+				"code": (
+					"class Gen:\n"
+					"\tdef timeAdvance(self):\n"
+					"\t\treturn self.INFINITY\n"
+				)
+			}
+		]
+	}
+	ses_generator.normalize_submodel_code(structure)
+
+	assert "self.INFINITY" not in structure["submodels"][0]["code"]
+
+
 if __name__ == "__main__":
 	test_regular_assistant_is_modeless()
 	test_close_uses_the_matching_lifecycle()
 	test_structure_only_assistant_remains_modal()
+	test_generated_code_uses_the_builtin_infinity()
 	print("\nAll SES Generator dialog tests passed!")

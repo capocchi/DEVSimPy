@@ -1267,17 +1267,34 @@ class AIPrompterDialog(wx.Dialog):
 				_("\nGenerating atomic model '{label}'...\n").format(label=label),
 			)
 
-			code = generate_submodel_code(
-				submodel,
-				coupled_name,
-				self.adapter,
-				on_token=on_token,
-				stop_event=stop_event,
-				catalog=self.catalog,
-			)
+			try:
+				code = generate_submodel_code(
+					submodel,
+					coupled_name,
+					self.adapter,
+					on_token=on_token,
+					stop_event=stop_event,
+					catalog=self.catalog,
+				)
+			except Exception as error:
+				### a malformed answer must not abort the whole coupled model
+				submodel["generate"] = "stub"
+				submodel["code"] = ""
+				wx.CallAfter(
+					self._append_trace,
+					_(
+						"\nAtomic model '{label}' could not be generated: {error}\n"
+						"An empty atomic model is created instead.\n"
+					).format(label=label, error=error),
+				)
+				continue
 
 			if stop_event.is_set():
 				return structure
+
+			if not str(code or "").strip():
+				submodel["generate"] = "stub"
+				continue
 
 			submodel["code"] = code
 

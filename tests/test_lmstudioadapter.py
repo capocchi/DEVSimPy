@@ -184,6 +184,52 @@ def test_extract_json_text():
 	print("OK test_extract_json_text")
 
 
+def test_generate_model_code_repairs_malformed_chunks():
+	"""The assembled code stays valid when the model over-indents its answers."""
+	adapter = make_adapter(FakeClient(FakeResponse(sample_payload())))
+	answers = iter(
+		[
+			### fenced answer, indented, preceded by a sentence
+			(
+				"Here is the code:\n    ```python\n"
+				"    from DomainInterface import DomainBehavior\n\n\n"
+				"    class Gen(DomainBehavior):\n"
+				"    \tdef __init__(self):\n"
+				"    \t\tDomainBehavior.__init__(self)\n"
+				"    ```"
+			),
+			### methods already indented by one tab
+			"```python\n\tdef intTransition(self):\n\t\treturn self.getState()\n```",
+			"```python\n\tdef extTransition(self, *args):\n\t\treturn self.getState()\n```",
+			"```python\n\tdef outputFnc(self):\n\t\treturn {}\n```",
+			"```python\n\tdef timeAdvance(self):\n\t\treturn self.getSigma()\n```",
+		]
+	)
+
+	def fake_generate_output(*args, **kwargs):
+		return next(answers)
+
+	adapter.generate_output = fake_generate_output
+
+	code = adapter.generate_model_code(
+		{
+			"specifications": {"model_name": "Gen"},
+			"init_function": {"description": "", "parameters": ""},
+			"ext_transition": {"description": "", "parameters": ""},
+			"int_transition": {"description": "", "parameters": ""},
+			"output_function": {"description": "", "parameters": ""},
+			"time_advance": {"description": "", "parameters": ""},
+		}
+	)
+
+	compile(code, "Gen.py", "exec")
+	assert "class Gen(DomainBehavior)" in code
+	assert "\n\tdef __init__" in code
+	assert "\n\tdef outputFnc" in code
+	assert "\n\t\tdef " not in code
+	print("OK test_generate_model_code_repairs_malformed_chunks")
+
+
 def test_validation_error_is_reported():
 	client = FakeClient(FakeResponse("not json"))
 	adapter = make_adapter(client)
@@ -211,6 +257,7 @@ if __name__ == "__main__":
 	test_reasoning_content_is_used_as_fallback()
 	test_streamed_reasoning_content_is_used_as_fallback()
 	test_extract_json_text()
+	test_generate_model_code_repairs_malformed_chunks()
 	test_validation_error_is_reported()
 	test_file_attachments_supported()
 
