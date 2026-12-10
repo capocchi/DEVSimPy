@@ -13,8 +13,12 @@
 #
 # GENERAL NOTES AND REMARKS:
 # For an existing coupled model whose archive contains an SES, the plug-in adds
-# "From SES" to the Edit submenu in its contextual menu. New model generation is
-# available from the model wizard. The dialog asks for a natural-
+# "From SES" to the Edit submenu in its contextual menu. A coupled model that
+# was generated from the request alone has no SES yet: its archive keeps the
+# request and the generated structure, and the same submenu then reads "Generate
+# SES / AI model..." so the SES can be produced afterwards and the model edited
+# from it. New model generation is available from the model wizard. The dialog
+# asks for a natural-
 # language request and, optionally, an ontology and/or attached files (PDF,
 # text, images), generates a System Entity Structure (SES) that follows
 # the SES toolbox of the CEA (Wismar University of Applied Sciences), then
@@ -116,6 +120,9 @@ _ = gettext.gettext
 
 ### Contextual menu label of the plug-in
 MENU_LABEL = "Generate SES / AI model..."
+
+### Contextual menu label of a model whose archive already holds an SES
+SES_MENU_LABEL = "From SES"
 
 ### Entry of the chooser that creates a new coupled model block
 NEW_MODEL_LABEL = "New coupled model..."
@@ -4402,6 +4409,35 @@ def _clear_zip_cache(archive):
 		pass
 
 
+def _ses_entry_name(names):
+	"""Return the archive entry holding the SES, or None.
+
+	The payload is written at the root of the archive, but an archive copied
+	or edited by hand can nest it in a folder: the entry is then looked up by
+	name, case-insensitively.
+	"""
+	if SES_ENTRY in names:
+		return SES_ENTRY
+
+	for name in names:
+		if os.path.basename(name.replace("\\", "/")).lower() == SES_ENTRY:
+			return name
+
+	return None
+
+
+def has_ses_entry(archive):
+	"""Return True when ``archive`` holds a SES entry, readable or not."""
+	if not is_model_archive(archive):
+		return False
+
+	try:
+		with zipfile.ZipFile(archive, "r") as stream:
+			return _ses_entry_name(stream.namelist()) is not None
+	except (OSError, zipfile.BadZipFile, ValueError):
+		return False
+
+
 def read_ses(archive):
 	"""Return the SES payload stored in ``archive``, or None."""
 	if not is_model_archive(archive):
@@ -4409,10 +4445,12 @@ def read_ses(archive):
 
 	try:
 		with zipfile.ZipFile(archive, "r") as stream:
-			if SES_ENTRY not in set(stream.namelist()):
+			entry = _ses_entry_name(stream.namelist())
+
+			if entry is None:
 				return None
 
-			payload = json.loads(stream.read(SES_ENTRY).decode("utf-8"))
+			payload = json.loads(stream.read(entry).decode("utf-8"))
 	except (OSError, zipfile.BadZipFile, ValueError) as error:
 		sys.stderr.write(f"Cannot read the SES of '{archive}': {error}\n")
 		return None
@@ -4440,7 +4478,11 @@ def write_ses(archive, payload):
 
 			for item in source.infolist():
 				### archives can contain the same name twice
-				if item.filename == SES_ENTRY or item.filename in seen:
+				if item.filename in seen:
+					continue
+
+				### the SES is written once, at the root of the archive
+				if os.path.basename(item.filename.replace("\\", "/")).lower() == SES_ENTRY:
 					continue
 
 				seen.add(item.filename)
@@ -8085,6 +8127,14 @@ class SESAssistantDialog(wx.Dialog):
 		payload = read_ses(self._archive())
 
 		if not payload:
+			if has_ses_entry(self._archive()):
+				self._set_status(
+					_(
+						"The SES stored in the model archive cannot be read: "
+						"generate the SES again to edit this model."
+					)
+				)
+
 			return
 
 		### the payload is kept on the block so a 'Save as' keeps the SES
@@ -8111,18 +8161,38 @@ class SESAssistantDialog(wx.Dialog):
 		self._set_attachments(payload.get("attachments") or [])
 
 		ses = payload.get("ses")
+		restored_ses = False
 
 		if isinstance(ses, dict):
 			try:
 				ses = normalize_ses(ses)
-			except SESError:
+			except SESError as error:
 				ses = None
+				self._set_status(
+					_(
+						"The SES stored in the model archive is not valid: "
+						"{reason} Generate it again to edit this model."
+					).format(reason=" ".join(str(error).split())[:200])
+				)
 
 			if ses is not None:
+				restored_ses = True
 				self.ses = ses
 				self.ses_text.SetValue(json.dumps(ses, indent=2, ensure_ascii=False))
 				self._refresh_tree(ses)
 				self._set_status(_("SES restored from the model archive."))
+
+		### a model generated from the request alone has no SES yet: the
+		### assistant stays usable, the request is restored and the SES can
+		### be generated from it. An invalid SES keeps its own message.
+		if not restored_ses and not isinstance(payload.get("ses"), dict):
+			self._set_status(
+				_(
+					"No SES is stored in this model archive: the model was "
+					"generated from the request alone. Generate the SES to edit "
+					"it with the SES Generator."
+				)
+			)
 
 		structure = payload.get("structure")
 
@@ -10202,19 +10272,55 @@ def _install_coupled_model_selector_hook():
 	return True
 
 
-def _has_embedded_ses(block):
-	"""Return True when ``block`` has an embedded SES payload.
+def _payload_has_ses(payload):
+	"""Return True when ``payload`` holds an SES payload."""
+	return isinstance(payload, dict) and isinstance(payload.get("ses"), dict)
 
-	The SES may be attached to the block in memory or stored in its model
-	archive (ses.json).
+
+def _payload_can_reopen(payload):
+	"""Return True when the assistant can restore something from ``payload``.
+
+	A coupled model generated from the request alone has no SES yet: its
+	payload only keeps the request and the generated structure. Such an
+	archive must still reopen the assistant, so the SES can be generated
+	afterwards instead of leaving the model impossible to edit.
 	"""
-	payload = getattr(block, "ses_payload", None)
+	if not isinstance(payload, dict):
+		return False
 
-	if isinstance(payload, dict) and isinstance(payload.get("ses"), dict):
+	if _payload_has_ses(payload):
 		return True
 
-	archive_payload = read_ses(getattr(block, "model_path", ""))
-	return isinstance(archive_payload, dict) and isinstance(archive_payload.get("ses"), dict)
+	if isinstance(payload.get("structure"), dict) or isinstance(payload.get("pes"), dict):
+		return True
+
+	return bool(str(payload.get("prompt") or "").strip())
+
+
+def _block_ses_payload(block):
+	"""Return the payload kept on ``block``, or the one of its archive."""
+	payload = getattr(block, "ses_payload", None)
+
+	if isinstance(payload, dict):
+		return payload
+
+	return read_ses(getattr(block, "model_path", ""))
+
+
+def _has_embedded_ses(block):
+	"""Return True when ``block`` can be reopened in the SES assistant.
+
+	The SES may be attached to the block in memory or stored in its model
+	archive (ses.json). A model generated from the request alone keeps a
+	payload without SES (only the request and the structure): the assistant
+	is still available so the SES can be generated for that model.
+	"""
+	if _payload_can_reopen(_block_ses_payload(block)):
+		return True
+
+	### the entry exists but its payload cannot be read: the assistant is
+	### the only way to rebuild the SES, so it stays available
+	return has_ses_entry(getattr(block, "model_path", ""))
 
 def open_ses_assistant(
 	block,
@@ -10302,7 +10408,18 @@ def add_ses_menu(parent=None, model=None, **kwargs):
 		return None
 
 	edit_submenu = edit_menu.GetSubMenu()
-	label = _("From SES")
+	### a model generated from the request alone has no SES yet: the entry
+	### still opens the assistant, where the SES can be generated
+	has_ses = _payload_has_ses(_block_ses_payload(model))
+	label = _(SES_MENU_LABEL) if has_ses else _(MENU_LABEL)
+	help_text = (
+		_("Reopen the SES Generator with this model's embedded specification.")
+		if has_ses
+		else _(
+			"This model has no SES yet: reopen the SES Generator to generate "
+			"one and edit the model from it."
+		)
+	)
 
 	### both registered menu events can fire for the same model
 	for item in edit_submenu.GetMenuItems():
@@ -10313,7 +10430,7 @@ def add_ses_menu(parent=None, model=None, **kwargs):
 		edit_submenu,
 		wx.NewIdRef(),
 		label,
-		_("Reopen the SES Generator with this model's embedded specification."),
+		help_text,
 	)
 	item.SetBitmap(load_and_resize_image("coupled.png"))
 	edit_submenu.Append(item)
@@ -11466,8 +11583,29 @@ def _self_test():
 
 		assert is_model_archive(archive)
 		assert read_ses(archive) is None
+		assert not has_ses_entry(archive)
 		assert not _has_embedded_ses(FakeArchivedBlock())
 		assert not is_model_archive(os.path.join(directory, "missing.cmd"))
+
+		### a model generated from the request alone keeps a payload without
+		### SES: its assistant must still reopen so the SES can be generated
+		request_payload = build_ses_payload(
+			None,
+			structure={"name": "Line", "submodels": [{"label": "Source"}]},
+			prompt="Build a line",
+		)
+
+		class FakeRequestBlock:
+			"""Stand-in for a block generated without an SES."""
+
+			model_path = ""
+			ses_payload = request_payload
+
+		assert not _payload_has_ses(request_payload)
+		assert _payload_can_reopen(request_payload)
+		assert _has_embedded_ses(FakeRequestBlock())
+		assert not _payload_can_reopen(build_ses_payload(None))
+		assert not _has_embedded_ses(object())
 
 		payload = build_ses_payload(
 			ses,
@@ -11497,6 +11635,46 @@ def _self_test():
 		assert names.count(SES_ENTRY) == 1
 		assert "ProductionLine.py" in names
 		assert "DEVSimPyModel.dat" in names
+		assert has_ses_entry(archive)
+
+		### an archive whose SES is nested in a folder is still read
+		nested_archive = os.path.join(directory, "Nested.cmd")
+		nested_payload = build_ses_payload(ses, model_name="Nested")
+
+		with zipfile.ZipFile(nested_archive, "w") as stream:
+			stream.writestr("DEVSimPyModel.dat", b"diagram")
+			stream.writestr(
+				f"models/{SES_ENTRY}",
+				json.dumps(nested_payload, indent=2, ensure_ascii=False),
+			)
+
+		assert read_ses(nested_archive)["model_name"] == "Nested"
+		assert has_ses_entry(nested_archive)
+
+		### a write moves a nested entry to the root, without duplicating it
+		assert write_ses(nested_archive, nested_payload)
+
+		with zipfile.ZipFile(nested_archive, "r") as stream:
+			nested_names = [name for name in stream.namelist() if name.endswith(SES_ENTRY)]
+
+		assert nested_names == [SES_ENTRY], nested_names
+
+		### a broken ses.json keeps the assistant reachable, so the SES can
+		### be generated again
+		broken_archive = os.path.join(directory, "Broken.cmd")
+
+		class FakeBrokenBlock:
+			"""Stand-in for a block whose ses.json cannot be parsed."""
+
+			model_path = broken_archive
+
+		with zipfile.ZipFile(broken_archive, "w") as stream:
+			stream.writestr("DEVSimPyModel.dat", b"diagram")
+			stream.writestr(SES_ENTRY, "{not json")
+
+		assert read_ses(broken_archive) is None
+		assert has_ses_entry(broken_archive)
+		assert _has_embedded_ses(FakeBrokenBlock())
 
 		### an update replaces the entry instead of duplicating it
 		payload["prompt"] = "Updated line"

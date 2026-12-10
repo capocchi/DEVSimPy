@@ -4,5 +4,6 @@ __all__ = [
             'ses_generator',
             'state_machine',
             'state_trajectory',
+            'trace_analyst',
             'verbose'
 ]
