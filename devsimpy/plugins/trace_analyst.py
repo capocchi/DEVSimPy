@@ -20,12 +20,41 @@
 #
 # The trace is collected while the simulation runs, without slowing it down:
 # the simulation thread only enqueues a tuple of cheap values (put_nowait);
-# a dedicated collector thread drains the queue, formats the lines, computes
-# the statistics and optionally writes a text file. This is the same source
-# of events as the 'verbose' plug-in (the SIM_VERBOSE event), but the capture
-# observes PluginManager.trigger_event: the plug-in manager enables/disables
-# events globally, so a registered SIM_VERBOSE handler would silently stop
-# receiving events as soon as the 'verbose' plug-in is disabled.
+# a dedicated collector thread drains the queue, formats the records,
+# computes the statistics and optionally writes a text file. This is the same
+# source of events as the 'verbose' plug-in (the SIM_VERBOSE event), but the
+# capture observes PluginManager.trigger_event: the plug-in manager
+# enables/disables events globally, so a registered SIM_VERBOSE handler would
+# silently stop receiving events as soon as the 'verbose' plug-in is disabled.
+#
+# The trace blocks are byte-for-byte the text written by the 'verbose'
+# plug-in (see LongRunningProcess in verbose.py), in the same order:
+#
+#     \n\tEXTERNAL TRANSITION: <label> (<model id>)\n
+#     \t  New State: <state>\n
+#     \t  Input Port Configuration:\n
+#     \t    <port>: <value>\n
+#     \t  Next scheduled internal transition at <INFINITY|next time>\n
+#
+#     \n\tINTERNAL TRANSITION: <label> (<model id>)\n
+#     \t  New State: <state>\n
+#     \t  Output Port Configuration:\n
+#     \t    <port>: <value|None>\n
+#     \t  Next scheduled internal transition at <INFINITY|next time>\n
+#
+#     \n\tCollision occurred in <label>, involving:\n
+#         \t   <child class name>\n
+#     \t  select chooses <dstar class name>\n
+#
+#     \n* * * * * * * * * * CLOCK : <clock>\n
+#
+#     No verbose for <model> dynamic model (<model id>)!\n
+#
+# A trace collected by this plug-in can therefore be read by the Simulation
+# Report window of 'verbose' and compared block for block with its output.
+# The only differences come from the values captured in the simulation thread
+# without copying them: long states, port values and labels are shortened and
+# at most MAX_PORTS ports are listed (with a "... (n more port(s))" note).
 #
 # Nothing outside this file is modified (except the plug-in registry that
 # lists this module): the button is added at run time by patching the Base
@@ -34,10 +63,11 @@
 #
 # Settings are stored in trace_analyst.cfg next to this module; the
 # TRACE_ANALYST_CONFIG environment variable points to another file when the
-# plug-in directory is read only. They edit the collection switch, the
-# number of trace lines kept in memory, the size of the excerpt sent to the
-# AI, the number of previous messages kept in the conversation and an
-# optional trace file.
+# plug-in directory is read only. They edit the collection switch, the four
+# display switches of the 'verbose' trace (external/internal transitions,
+# clock and collisions), the number of trace blocks kept in memory, the size
+# of the excerpt sent to the AI, the number of previous messages kept in the
+# conversation and an optional trace file.
 #
 # Self-test (no graphical display needed):
 #     python devsimpy/plugins/trace_analyst.py
@@ -95,7 +125,11 @@ CONFIG_ENV_VAR = "TRACE_ANALYST_CONFIG"
 
 DEFAULT_PLUGIN_CONFIG = {
 	"collect": True,
-	"max_lines": 5000,
+	"show_ext": True,
+	"show_int": True,
+	"show_clock": True,
+	"show_coll": True,
+	"max_records": 2000,
 	"max_pending_events": 20000,
 	"max_excerpt_chars": 12000,
 	"history_messages": 4,
@@ -104,11 +138,14 @@ DEFAULT_PLUGIN_CONFIG = {
 
 ### Bounds applied to the integer settings read from the file
 CONFIG_LIMITS = {
-	"max_lines": (100, 200000),
+	"max_records": (100, 200000),
 	"max_pending_events": (1000, 500000),
 	"max_excerpt_chars": (2000, 200000),
 	"history_messages": (0, 20),
 }
+
+### Settings read as booleans (the switches of the 'verbose' trace)
+BOOLEAN_SETTINGS = ("collect", "show_ext", "show_int", "show_clock", "show_coll")
 
 ### ``PARAMS_IA`` entry holding the model of each AI provider (same keys as
 ### the Preferences and as the model chooser of the atomic-model assistant)
@@ -125,7 +162,14 @@ EVENT_DRAIN_BATCH = 2000
 ### Truncation applied to the values captured in the simulation thread
 MAX_LABEL_TEXT = 80
 MAX_STATE_TEXT = 160
+MAX_VALUE_TEXT = 160
 MAX_STATE_ITEMS = 8
+
+### Maximum number of ports listed in one transition block
+MAX_PORTS = 16
+
+### The 'verbose' plug-in compares myTimeAdvance with this value
+INFINITY = float("inf")
 
 ### Number of models listed in the trace summary
 MAX_SUMMARY_MODELS = 25
@@ -240,7 +284,7 @@ def load_plugin_config(path=None):
 				key = key.strip()
 				value = value.strip().strip('"').strip("'")
 
-				if key == "collect":
+				if key in BOOLEAN_SETTINGS:
 					config[key] = _config_bool(value, config[key])
 				elif key in CONFIG_LIMITS:
 					config[key] = _config_int(value, config[key], key)
@@ -317,18 +361,18 @@ def _as_float(value):
 		return None
 
 
-def bounded_state(value):
-	"""Return a short, cheap text for the state of a model.
+def _bounded_text(value, limit):
+	"""Return a short, ``%s``-like text for ``value``.
 
 	Only the types that are cheap to convert are rendered; a large
 	container is summarised instead of being converted, because this
 	function runs in the simulation thread.
 	"""
 	if isinstance(value, str):
-		return repr(value[:MAX_STATE_TEXT])
+		return value if len(value) <= limit else value[:limit] + "..."
 
 	if value is None or isinstance(value, (bool, int, float)):
-		return repr(value)
+		return str(value)
 
 	if isinstance(value, (dict, list, tuple, set, frozenset)):
 		try:
@@ -341,32 +385,85 @@ def bounded_state(value):
 
 		text = repr(value)
 
-		if len(text) > MAX_STATE_TEXT:
-			return text[:MAX_STATE_TEXT] + "..."
-
-		return text
+		return text if len(text) <= limit else text[:limit] + "..."
 
 	return f"<{type(value).__name__}>"
 
 
-def capture_transition(model, msg):
+def bounded_state(value):
+	"""Return the text of a state (the ``%s`` of the 'verbose' trace)."""
+	return _bounded_text(value, MAX_STATE_TEXT)
+
+
+def bounded_value(value):
+	"""Return the text of a port value (the ``%s`` of the 'verbose' trace)."""
+	return _bounded_text(value, MAX_VALUE_TEXT)
+
+
+def capture_ports(model, kind):
+	"""Return the (port name, value text) pairs listed by 'verbose'.
+
+	The external transition lists the input ports (read with ``peek``, i.e.
+	the ``myInput`` dictionary); the internal transition lists the output
+	ports (read in ``myOutput``). At most MAX_PORTS pairs are kept so that
+	a model with many ports cannot slow the simulation down.
+	"""
+	attribute = "IPorts" if kind == "ext" else "OPorts"
+
+	try:
+		ports = tuple(getattr(model, attribute, None) or ())
+	except Exception:
+		return (), 0
+
+	pairs = []
+
+	for port in ports[:MAX_PORTS]:
+		try:
+			if kind == "ext":
+				peek = getattr(model, "peek", None)
+				value = peek(port) if callable(peek) else None
+			else:
+				value = getattr(model, "myOutput", {}).get(port, None)
+		except Exception:
+			value = None
+
+		try:
+			name = str(port)
+		except Exception:
+			name = "?"
+
+		pairs.append((name, bounded_value(value)))
+
+	return tuple(pairs), max(len(ports) - MAX_PORTS, 0)
+
+
+def capture_transition(model, msg, dstar=None):
 	"""Return the cheap tuple describing one transition of ``model``.
 
 	This runs in the simulation thread: the values are read once and no
-	formatting is done here.
+	line is built here. The tuple is the one accepted by
+	``TraceCollector.submit``.
 	"""
-	kind = "ext" if msg == 1 else "int"
-
 	try:
 		model_id = str(getattr(model, "myID", "") or "")
 	except Exception:
 		model_id = ""
 
+	getter = getattr(model, "getBlockModel", None)
+
+	if not callable(getter):
+		### the message of the 'verbose' plug-in for a model without block
+		try:
+			text = str(model)
+		except Exception:
+			text = type(model).__name__
+
+		return ("novb", text[:MAX_LABEL_TEXT], model_id, None, "", (), None, 0)
+
 	label = ""
 
 	try:
-		getter = getattr(model, "getBlockModel", None)
-		block = getter() if callable(getter) else None
+		block = getter()
 		label = str(getattr(block, "label", "") or "")
 	except Exception:
 		label = ""
@@ -374,13 +471,57 @@ def capture_transition(model, msg):
 	if not label:
 		label = model_id or type(model).__name__
 
+	label = label[:MAX_LABEL_TEXT]
+
+	### a collision is triggered on a coupled model with the chosen model
+	children = getattr(model, "immChildren", None)
+
+	if dstar is not None and children is not None:
+		try:
+			names = tuple(m.__class__.__name__ for m in children)
+		except Exception:
+			names = ()
+
+		return ("coll", label, model_id, None, "", names, dstar.__class__.__name__, 0)
+
+	### msg == 1 is an external transition, anything else an internal one
+	### (the 'verbose' plug-in also falls back to the internal block when an
+	### external transition is hidden: this plug-in keeps the two kinds apart)
+	kind = "ext" if msg == 1 else "int"
+
+	try:
+		time_value = _as_float(getattr(model, "timeLast", None))
+	except Exception:
+		time_value = None
+
+	try:
+		next_time = _as_float(getattr(model, "myTimeAdvance", None))
+	except Exception:
+		next_time = None
+
+	if next_time is None:
+		next_text = None
+	elif next_time == INFINITY:
+		next_text = "INFINITY"
+	else:
+		next_text = f"{next_time:f}"
+
+	try:
+		state = getattr(model, "state", None)
+	except Exception:
+		state = None
+
+	ports, overflow = capture_ports(model, kind)
+
 	return (
 		kind,
-		label[:MAX_LABEL_TEXT],
+		label,
 		model_id,
-		_as_float(getattr(model, "timeLast", None)),
-		_as_float(getattr(model, "myTimeAdvance", None)),
-		bounded_state(getattr(model, "state", None)),
+		time_value,
+		bounded_state(state),
+		ports,
+		next_text,
+		overflow,
 	)
 
 
@@ -391,25 +532,54 @@ def capture_transition(model, msg):
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
 
 
-def format_event(kind, label, model_id, time_value, time_advance, state_text):
-	"""Return the trace line of one captured event."""
-	kind_name = {"ext": "EXTERNAL", "int": "INTERNAL"}.get(kind, kind.upper())
-	stamp = f"{time_value:10.3f}" if time_value is not None else " " * 10
-	parts = [stamp, kind_name]
+def format_event(kind, label, model_id, state_text, ports, next_text=None, overflow=0):
+	"""Return the trace block of one captured event.
 
-	if label:
-		parts.append(label)
+	The text is the one written by ``LongRunningProcess`` in verbose.py: the
+	same headers, the same indentation and the same order of the sections.
+	"""
+	if kind == "novb":
+		return _("No verbose for %s dynamic model (%s)!\n") % (label, model_id)
 
-	if model_id and model_id != label:
-		parts.append(f"({model_id})")
+	if kind == "coll":
+		parts = [_("\n\tCollision occurred in %s, involving:\n") % label]
+		parts.extend(_("    \t   %s\n") % name for name in ports)
 
-	if time_advance is not None:
-		parts.append(f"TA={time_advance:g}")
+		if next_text:
+			parts.append(_("\t  select chooses %s\n") % next_text)
 
-	if state_text:
-		parts.append(f"state={state_text}")
+		return "".join(parts)
 
-	return "  ".join(parts) + "\n"
+	if kind == "ext":
+		parts = [
+			_("\n\tEXTERNAL TRANSITION: %s (%s)\n") % (label, model_id),
+			_("\t  New State: %s\n") % state_text,
+			_("\t  Input Port Configuration:\n"),
+		]
+	elif kind == "int":
+		parts = [
+			_("\n\tINTERNAL TRANSITION: %s (%s)\n") % (label, model_id),
+			_("\t  New State: %s\n") % state_text,
+			_("\t  Output Port Configuration:\n"),
+		]
+	else:
+		return ""
+
+	for name, value in ports:
+		parts.append(f"\t    {name}: {value}\n")
+
+	if overflow:
+		parts.append(_("\t    ... (%d more port(s))\n") % overflow)
+
+	if next_text is not None:
+		parts.append(_("\t  Next scheduled internal transition at %s\n") % next_text)
+
+	return "".join(parts)
+
+
+def format_clock(value):
+	"""Return the clock line written by the 'verbose' plug-in."""
+	return "\n" + "* " * 10 + _("CLOCK : %f \n") % value
 
 
 class TraceCollector:
@@ -420,16 +590,16 @@ class TraceCollector:
 	collector thread, so a running simulation is not slowed down.
 	"""
 
-	def __init__(self, max_lines=None, max_pending=None):
+	def __init__(self, max_records=None, max_pending=None):
 		config = plugin_config()
 
 		self._lock = threading.Lock()
 		self._events = queue.Queue(
 			maxsize=int(max_pending or config.get("max_pending_events", 20000))
 		)
-		self._lines = deque(maxlen=int(max_lines or config.get("max_lines", 5000)))
+		self._lines = deque(maxlen=int(max_records or config.get("max_records", 2000)))
 		self._stats = {}
-		self._counts = {"ext": 0, "int": 0, "other": 0}
+		self._counts = {"ext": 0, "int": 0, "coll": 0, "other": 0}
 		self._total = 0
 		self._dropped = 0
 		self._errors = 0
@@ -439,6 +609,7 @@ class TraceCollector:
 		self._runs = 0
 		self._run_last_clock = None
 		self._enabled = False
+		self._show = {"ext": True, "int": True, "clock": True, "coll": True}
 		self._file = None
 		self._file_path = ""
 		self._file_failed = False
@@ -447,21 +618,33 @@ class TraceCollector:
 
 	## -- simulation thread ------------------------------------------------
 
-	def submit(self, kind, label, model_id, time_value, time_advance, state_text):
+	def submit(
+		self,
+		kind,
+		label="",
+		model_id="",
+		time_value=None,
+		state_text="",
+		ports=(),
+		next_text=None,
+		overflow=0,
+	):
 		"""Queue one event (called in the simulation thread, must stay cheap)."""
+		item = (kind, label, model_id, time_value, state_text, ports, next_text, overflow)
+
 		try:
-			self._events.put_nowait((kind, label, model_id, time_value, time_advance, state_text))
+			self._events.put_nowait(item)
 		except queue.Full:
 			self._dropped += 1
 		except Exception:
 			self._dropped += 1
 
 	def note_clock(self, clock):
-		"""Record a clock event (called in the simulation thread).
+		"""Queue a clock event (called in the simulation thread).
 
-		Clock events are the most frequent ones: they only update a float
-		and a counter, and a backward jump starts a new run marker in the
-		queue.
+		The clock line of the 'verbose' plug-in is built by the collector
+		thread; this only enqueues the float and starts a new run when the
+		clock jumps backwards.
 		"""
 		value = _as_float(clock)
 
@@ -471,10 +654,10 @@ class TraceCollector:
 		last = self._run_last_clock
 
 		if last is not None and value < last:
-			self.submit("run", "", "", value, None, "")
+			self.submit("run", time_value=value)
 
 		self._run_last_clock = value
-		self._clock_count += 1
+		self.submit("clock", time_value=value)
 
 	def note_error(self):
 		"""Count a capture error without writing to the console."""
@@ -552,7 +735,7 @@ class TraceCollector:
 		with self._lock:
 			self._lines.clear()
 			self._stats.clear()
-			self._counts = {"ext": 0, "int": 0, "other": 0}
+			self._counts = {"ext": 0, "int": 0, "coll": 0, "other": 0}
 			self._total = 0
 			self._clock_count = 0
 			self._clock_min = None
@@ -565,11 +748,14 @@ class TraceCollector:
 
 		self._enabled = _collection_active()
 
-		size = int(config.get("max_lines", 5000))
+		size = int(config.get("max_records", 2000))
 
 		if self._lines.maxlen != size:
 			with self._lock:
 				self._lines = deque(self._lines, maxlen=max(size, 1))
+
+		for key in ("ext", "int", "clock", "coll"):
+			self._show[key] = bool(config.get("show_" + key, True))
 
 		path = str(config.get("trace_file", "") or "")
 
@@ -582,13 +768,12 @@ class TraceCollector:
 			self._open_file()
 
 	def _process(self, item):
-		kind, label, model_id, time_value, time_advance, state_text = item
+		kind, label, model_id, time_value, state_text, ports, next_text, overflow = item
 
 		if kind == "run":
 			with self._lock:
-				self._lines.append("\n===== new simulation run =====\n")
 				self._stats.clear()
-				self._counts = {"ext": 0, "int": 0, "other": 0}
+				self._counts = {"ext": 0, "int": 0, "coll": 0, "other": 0}
 				self._total = 0
 				self._clock_count = 0
 				self._clock_min = None
@@ -596,20 +781,58 @@ class TraceCollector:
 				self._runs += 1
 			return
 
-		line = format_event(kind, label, model_id, time_value, time_advance, state_text)
+		if kind == "clock":
+			line = ""
+
+			if time_value is not None and self._show.get("clock", True):
+				line = format_clock(time_value)
+
+			with self._lock:
+				self._clock_count += 1
+
+				if time_value is not None:
+					if self._clock_min is None or time_value < self._clock_min:
+						self._clock_min = time_value
+
+					if self._clock_max is None or time_value > self._clock_max:
+						self._clock_max = time_value
+
+				if line:
+					self._lines.append(line)
+
+			if line:
+				self._write_line(line)
+
+			return
+
+		if kind in ("ext", "int", "coll"):
+			visible = self._show.get(kind, True)
+		else:
+			visible = True
+
+		line = ""
+
+		if visible:
+			line = format_event(kind, label, model_id, state_text, ports, next_text, overflow)
 
 		with self._lock:
-			self._lines.append(line)
 			self._total += 1
 			self._counts[kind if kind in self._counts else "other"] += 1
 
 			entry = self._stats.get(label)
 
 			if entry is None:
-				entry = {"ext": 0, "int": 0, "other": 0, "state": "", "time": None}
+				entry = {
+					"ext": 0,
+					"int": 0,
+					"coll": 0,
+					"other": 0,
+					"state": "",
+					"time": None,
+				}
 				self._stats[label] = entry
 
-			entry[kind if kind in ("ext", "int") else "other"] += 1
+			entry[kind if kind in ("ext", "int", "coll") else "other"] += 1
 
 			if state_text:
 				entry["state"] = state_text
@@ -623,16 +846,20 @@ class TraceCollector:
 				if self._clock_max is None or time_value > self._clock_max:
 					self._clock_max = time_value
 
-		self._write_line(line)
+			if line:
+				self._lines.append(line)
+
+		if line:
+			self._write_line(line)
 
 	## -- optional trace file ----------------------------------------------
 
 	def _open_file(self):
 		try:
+			### the file receives the same blocks as the 'verbose' log file
 			self._file = open(  # noqa: SIM115
 				self._file_path, "a", encoding="utf-8"
 			)
-			self._file.write("\n# DEVSimPy simulation trace\n")
 		except OSError as error:
 			self._file = None
 			self._file_failed = True
@@ -693,44 +920,47 @@ class TraceCollector:
 			runs = self._runs
 			kept = len(self._lines)
 			capacity = self._lines.maxlen or 0
+			clock_count = self._clock_count
 
-		lines = [_("Simulation trace"), "-" * 42]
-		lines.append(f"runs              : {runs}")
-		lines.append(f"events collected  : {total}")
-		lines.append(f"  external        : {counts.get('ext', 0)}")
-		lines.append(f"  internal        : {counts.get('int', 0)}")
+		lines = [_("Simulation trace (verbose format)"), "-" * 42]
+		lines.append(f"runs                 : {runs}")
+		lines.append(f"clock events         : {clock_count}")
+		lines.append(f"transitions          : {total}")
+		lines.append(f"  EXTERNAL TRANSITION: {counts.get('ext', 0)}")
+		lines.append(f"  INTERNAL TRANSITION: {counts.get('int', 0)}")
+		lines.append(f"  collisions         : {counts.get('coll', 0)}")
 
 		if counts.get("other", 0):
-			lines.append(f"  other           : {counts['other']}")
-
-		lines.append(f"clock events      : {self._clock_count}")
+			lines.append(f"  other              : {counts['other']}")
 
 		if clock_min is not None:
-			lines.append(f"event clock range : {clock_min:.3f} -> {clock_max:.3f}")
+			lines.append(f"event clock range    : {clock_min:.6f} -> {clock_max:.6f}")
 
 		current_clock = self._run_last_clock
 
 		if current_clock is not None:
-			lines.append(f"current clock     : {current_clock:.3f}")
+			lines.append(f"current clock        : {current_clock:.6f}")
 
-		lines.append(f"trace lines kept  : {kept} / {capacity}")
-		lines.append(f"dropped events    : {self._dropped}")
+		lines.append(f"trace blocks kept    : {kept} / {capacity}")
+		lines.append(f"dropped events       : {self._dropped}")
 
 		if self._errors:
-			lines.append(f"capture errors    : {self._errors}")
+			lines.append(f"capture errors       : {self._errors}")
 
 		rows = sorted(
 			stats.items(),
-			key=lambda item: -(item[1]["ext"] + item[1]["int"] + item[1]["other"]),
+			key=lambda item: (
+				-(item[1]["ext"] + item[1]["int"] + item[1]["coll"] + item[1]["other"])
+			),
 		)
 
-		lines.append(f"models            : {len(rows)}")
+		lines.append(f"models               : {len(rows)}")
 		lines.append("")
 
 		for label, entry in rows[:MAX_SUMMARY_MODELS]:
 			name = label[:28]
 			state = entry["state"] or "-"
-			lines.append(f"  {name:<28} ext={entry['ext']:<6d} int={entry['int']:<6d} last={state}")
+			lines.append(f"  {name:<28} ext={entry['ext']:<5d} int={entry['int']:<5d} last={state}")
 
 		if len(rows) > MAX_SUMMARY_MODELS:
 			lines.append(f"  ... ({len(rows) - MAX_SUMMARY_MODELS} more model(s))")
@@ -1284,7 +1514,7 @@ class TraceAnalystSettingsDialog(wx.Dialog):
 			parent,
 			wx.NewIdRef(),
 			_("Trace Analyst Settings"),
-			size=(560, 340),
+			size=(580, 470),
 		)
 
 		panel = wx.Panel(self)
@@ -1301,16 +1531,33 @@ class TraceAnalystSettingsDialog(wx.Dialog):
 		grid.Add(wx.StaticText(panel, label=_("Collection:")), 0, wx.ALIGN_CENTER_VERTICAL)
 		grid.Add(self.collect_check, 0, wx.EXPAND)
 
+		### the four display switches of the 'verbose' trace
+		self.show_ext_check = wx.CheckBox(panel, label=_("External transitions"))
+		self.show_int_check = wx.CheckBox(panel, label=_("Internal transitions"))
+		self.show_clock_check = wx.CheckBox(panel, label=_("Clock"))
+		self.show_coll_check = wx.CheckBox(panel, label=_("Collisions"))
+		self.show_ext_check.SetValue(bool(config.get("show_ext", True)))
+		self.show_int_check.SetValue(bool(config.get("show_int", True)))
+		self.show_clock_check.SetValue(bool(config.get("show_clock", True)))
+		self.show_coll_check.SetValue(bool(config.get("show_coll", True)))
+		display_sizer = wx.BoxSizer(wx.VERTICAL)
+		display_sizer.Add(self.show_ext_check, 0, wx.EXPAND)
+		display_sizer.Add(self.show_int_check, 0, wx.EXPAND)
+		display_sizer.Add(self.show_clock_check, 0, wx.EXPAND)
+		display_sizer.Add(self.show_coll_check, 0, wx.EXPAND)
+		grid.Add(wx.StaticText(panel, label=_("Trace content:")), 0, wx.ALIGN_TOP)
+		grid.Add(display_sizer, 1, wx.EXPAND)
+
 		grid.Add(
-			wx.StaticText(panel, label=_("Trace lines kept in memory:")),
+			wx.StaticText(panel, label=_("Trace blocks kept in memory:")),
 			0,
 			wx.ALIGN_CENTER_VERTICAL,
 		)
 		self.lines_spin = wx.SpinCtrl(
 			panel,
-			min=CONFIG_LIMITS["max_lines"][0],
-			max=CONFIG_LIMITS["max_lines"][1],
-			initial=int(config.get("max_lines", 5000)),
+			min=CONFIG_LIMITS["max_records"][0],
+			max=CONFIG_LIMITS["max_records"][1],
+			initial=int(config.get("max_records", 2000)),
 		)
 		grid.Add(self.lines_spin, 0)
 
@@ -1389,7 +1636,11 @@ class TraceAnalystSettingsDialog(wx.Dialog):
 		"""Return the settings edited in the dialog."""
 		return {
 			"collect": bool(self.collect_check.GetValue()),
-			"max_lines": int(self.lines_spin.GetValue()),
+			"show_ext": bool(self.show_ext_check.GetValue()),
+			"show_int": bool(self.show_int_check.GetValue()),
+			"show_clock": bool(self.show_clock_check.GetValue()),
+			"show_coll": bool(self.show_coll_check.GetValue()),
+			"max_records": int(self.lines_spin.GetValue()),
 			"max_pending_events": int(plugin_config().get("max_pending_events", 20000)),
 			"max_excerpt_chars": int(self.chars_spin.GetValue()),
 			"history_messages": int(self.history_spin.GetValue()),
@@ -1449,7 +1700,7 @@ def observe_sim_verbose(args, kwargs):
 
 			return
 
-		collector.submit(*capture_transition(model, kwargs.get("msg")))
+		collector.submit(*capture_transition(model, kwargs.get("msg"), kwargs.get("dstar")))
 	except Exception:
 		collector.note_error()
 
@@ -1630,39 +1881,70 @@ def _self_test():
 		assert config == DEFAULT_PLUGIN_CONFIG, config
 		checks += 1
 
-		config["max_lines"] = 1234
+		config["max_records"] = 1234
 		config["collect"] = False
+		config["show_clock"] = False
 		config["history_messages"] = 99
 		assert save_plugin_config(config, path)
 		reloaded = load_plugin_config(path)
-		assert reloaded["max_lines"] == 1234, reloaded
+		assert reloaded["max_records"] == 1234, reloaded
 		assert reloaded["collect"] is False, reloaded
+		assert reloaded["show_clock"] is False, reloaded
 		assert reloaded["history_messages"] == CONFIG_LIMITS["history_messages"][1]
-		checks += 3
+		checks += 4
 
 	### values -----------------------------------------------------------
-	assert bounded_state("active") == "'active'"
+	assert bounded_state("active") == "active"
 	assert bounded_state({"a": 1}) == "{'a': 1}"
 	assert bounded_state(list(range(MAX_STATE_ITEMS + 2))) == "<list with 10 items>"
 	assert bounded_state(object()) == "<object>"
-	assert bounded_state("x" * 1000).startswith("'xxx")
-	checks += 5
+	assert bounded_state("x" * 1000).endswith("...")
+	assert bounded_value(1.5) == "1.5"
+	checks += 6
 
-	line = format_event("ext", "Generator", "g1", 1.5, 3.0, "'active'")
-	assert "EXTERNAL" in line and "Generator" in line and "TA=3" in line, line
-	assert "state='active'" in line, line
-	checks += 2
+	### the blocks are the text of the 'verbose' plug-in ------------------
+	line = format_event("ext", "Generator", "g1", "active", (("IN1", "3"),), "5.000000")
+	assert line == (
+		"\n\tEXTERNAL TRANSITION: Generator (g1)\n"
+		"\t  New State: active\n"
+		"\t  Input Port Configuration:\n"
+		"\t    IN1: 3\n"
+		"\t  Next scheduled internal transition at 5.000000\n"
+	), repr(line)
+	checks += 1
+
+	line = format_event("int", "Generator", "g1", "{'sigma': 1}", (("OUT1", "None"),), "INFINITY")
+	assert line == (
+		"\n\tINTERNAL TRANSITION: Generator (g1)\n"
+		"\t  New State: {'sigma': 1}\n"
+		"\t  Output Port Configuration:\n"
+		"\t    OUT1: None\n"
+		"\t  Next scheduled internal transition at INFINITY\n"
+	), repr(line)
+	checks += 1
+
+	assert format_clock(2.0) == "\n* * * * * * * * * * CLOCK : 2.000000 \n"
+	assert format_event("novb", "model", "m1", "", (), None) == (
+		"No verbose for model dynamic model (m1)!\n"
+	)
+	assert format_event("coll", "Coupled", "c1", "", ("A", "B"), "Model") == (
+		"\n\tCollision occurred in Coupled, involving:\n"
+		"    \t   A\n"
+		"    \t   B\n"
+		"\t  select chooses Model\n"
+	)
+	checks += 3
 
 	### capture ----------------------------------------------------------
-	collector = TraceCollector(max_lines=200, max_pending=1000)
+	collector = TraceCollector(max_records=200, max_pending=1000)
 	collector.start()
 
 	try:
 		collector.note_clock(0.0)
-		collector.submit("ext", "Generator", "g1", 0.0, 5.0, bounded_state("active"))
+		collector.submit("ext", "Generator", "g1", 0.0, "active", (("IN1", "1"),), "5.000000")
 		collector.note_clock(5.0)
-		collector.submit("int", "Generator", "g1", 5.0, None, bounded_state("passive"))
-		collector.submit("ext", "Transducer", "t1", 5.0, 1.0, bounded_state("busy"))
+		collector.submit("int", "Generator", "g1", 5.0, "passive", (("OUT1", "2"),), "INFINITY")
+		collector.submit("ext", "Transducer", "t1", 5.0, "busy", (), "6.000000")
 
 		assert _wait_until(lambda: collector.event_total() == 3), collector.event_total()
 		checks += 1
@@ -1670,14 +1952,16 @@ def _self_test():
 		summary = collector.summary_text()
 		assert "Generator" in summary, summary
 		assert "Transducer" in summary, summary
-		assert "external        : 2" in summary, summary
-		assert "internal        : 1" in summary, summary
-		checks += 4
+		assert "EXTERNAL TRANSITION: 2" in summary, summary
+		assert "INTERNAL TRANSITION: 1" in summary, summary
+		assert "clock events         : 2" in summary, summary
+		checks += 5
 
 		excerpt = collector.trace_excerpt(100000)
-		assert "EXTERNAL" in excerpt and "INTERNAL" in excerpt, excerpt
-		assert "state='passive'" in excerpt, excerpt
-		checks += 2
+		assert "\n\tEXTERNAL TRANSITION: Generator (g1)\n" in excerpt, excerpt
+		assert "\t  New State: passive\n" in excerpt, excerpt
+		assert "* * * * * * * * * * CLOCK : 5.000000 \n" in excerpt, excerpt
+		checks += 3
 
 		context = build_trace_context(collector, {"max_excerpt_chars": 100000})
 		assert "# Trace statistics" in context, context
@@ -1697,7 +1981,7 @@ def _self_test():
 		checks += 2
 
 		### clear
-		collector.submit("ext", "Other", "o1", 1.0, 1.0, "None")
+		collector.submit("ext", "Other", "o1", 1.0, "None")
 		assert _wait_until(lambda: collector.event_total() == 1)
 		collector.clear()
 		assert _wait_until(lambda: collector.event_total() == 0), collector.event_total()
@@ -1705,7 +1989,7 @@ def _self_test():
 
 		### an excerpt never exceeds the budget by much
 		for index in range(50):
-			collector.submit("int", f"Model{index % 3}", "id", float(index), 1.0, "'s'")
+			collector.submit("int", f"Model{index % 3}", "id", float(index), "'s'")
 
 		assert _wait_until(lambda: collector.event_total() == 50)
 		small = collector.trace_excerpt(200)

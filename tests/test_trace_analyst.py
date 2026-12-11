@@ -65,9 +65,17 @@ class FakeModel:
 	timeLast = 1.0
 	myTimeAdvance = 2.0
 	state = "active"
+	IPorts = ("IN1",)
+	OPorts = ("OUT1",)
+
+	def __init__(self):
+		self.myOutput = {"OUT1": 1}
 
 	def getBlockModel(self):
 		return FakeBlock()
+
+	def peek(self, port):
+		return 2
 
 
 def sizer_contains(sizer, window):
@@ -216,15 +224,29 @@ class TraceAnalystTestFrame(wx.Frame):
 
 			summary = collector.summary_text()
 			self.check("model listed in summary", "Generator" in summary)
-			self.check("external transitions counted", "external        : 2" in summary)
-			self.check("internal transitions counted", "internal        : 1" in summary)
-			self.check("clock counted", "clock events      : 2" in summary)
+			self.check(
+				"external transitions counted",
+				"EXTERNAL TRANSITION: 2" in summary,
+			)
+			self.check(
+				"internal transitions counted",
+				"INTERNAL TRANSITION: 1" in summary,
+			)
+			self.check("clock counted", "clock events         : 2" in summary)
 
 			excerpt = collector.trace_excerpt(100000)
 			self.check(
-				"transition in excerpt",
-				"EXTERNAL" in excerpt and "state='active'" in excerpt,
+				"external block in excerpt",
+				"\n\tEXTERNAL TRANSITION: Generator (g1)\n" in excerpt,
 			)
+			self.check("state in excerpt", "\t  New State: active\n" in excerpt)
+			self.check("input ports in excerpt", "\t  Input Port Configuration:\n" in excerpt)
+			self.check("input port value", "\t    IN1: 2\n" in excerpt)
+			self.check(
+				"output ports in excerpt",
+				"\t  Output Port Configuration:\n\t    OUT1: 1\n" in excerpt,
+			)
+			self.check("clock line in excerpt", "CLOCK : 0.000000 \n" in excerpt)
 		finally:
 			if not disabled:
 				PluginManager.disabled_event.remove("SIM_VERBOSE")
@@ -265,6 +287,7 @@ class TraceAnalystTestFrame(wx.Frame):
 			### building the model may already have emitted events
 			time.sleep(0.3)
 			collector.clear()
+			errors_before = collector._errors
 
 			Sender.send(master, (0, [], 0))
 
@@ -286,15 +309,27 @@ class TraceAnalystTestFrame(wx.Frame):
 
 			self.check(
 				"kernel: transitions in excerpt",
-				"EXTERNAL" in excerpt or "INTERNAL" in excerpt,
+				"EXTERNAL TRANSITION" in excerpt or "INTERNAL TRANSITION" in excerpt,
+			)
+			self.check(
+				"kernel: block headers",
+				"New State:" in excerpt
+				and (
+					"Input Port Configuration:" in excerpt
+					or "Output Port Configuration:" in excerpt
+				),
 			)
 			self.check(
 				"kernel: statistics of a real model",
-				"external" in summary and "internal" in summary,
+				"EXTERNAL TRANSITION" in summary and "INTERNAL TRANSITION" in summary,
 			)
 			self.check(
 				"kernel: event clock range",
 				"event clock range" in summary,
+			)
+			self.check(
+				"kernel: no capture error",
+				collector._errors == errors_before,
 			)
 		finally:
 			if not disabled:
@@ -334,8 +369,15 @@ class TraceAnalystTestFrame(wx.Frame):
 				values["collect"] == bool(config["collect"]),
 			)
 			self.check(
-				"settings: trace lines",
-				values["max_lines"] == int(config["max_lines"]),
+				"settings: trace blocks",
+				values["max_records"] == int(config["max_records"]),
+			)
+			self.check(
+				"settings: display switches",
+				values["show_ext"] == bool(config["show_ext"])
+				and values["show_int"] == bool(config["show_int"])
+				and values["show_clock"] == bool(config["show_clock"])
+				and values["show_coll"] == bool(config["show_coll"]),
 			)
 			self.check(
 				"settings: trace file",
