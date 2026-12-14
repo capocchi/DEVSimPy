@@ -98,6 +98,20 @@ def _mro_name_match(candidate, bases):
 	return not mro_names.isdisjoint(base_names)
 
 
+def _as_port_count(value, default):
+	"""Return ``value`` as a non-negative int, or ``default`` when it cannot be converted.
+
+	Port counts (``input``/``output``) must be integers: the canvas relies on
+	``range(block.input)``. Some callers (library tree, wizard, AI-generated
+	structures, XML import) may provide them as strings, so normalize here.
+	"""
+	try:
+		count = int(value)
+	except (TypeError, ValueError):
+		return default
+	return max(0, count)
+
+
 def GetClass(elem):
 	"""Get python class from filename/module elem.
 	Returns the first class that:
@@ -355,8 +369,8 @@ class GenericComponent:
 		else:
 			self._oid = 0.0
 
-		self._inputs = kwargs.get("inputs", 1)
-		self._outputs = kwargs.get("outputs", 1)
+		self._inputs = _as_port_count(kwargs.get("inputs"), 1)
+		self._outputs = _as_port_count(kwargs.get("outputs"), 1)
 		self._python_file = kwargs["python_file"]
 		self._model_file = kwargs.get("model_file", "")
 		self._specific_behavior = kwargs.get("specific_behavior", "")

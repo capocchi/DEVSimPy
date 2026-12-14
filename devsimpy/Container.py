@@ -116,13 +116,14 @@ from Utilities import (
 )
 
 from Patterns import Subject, Observer
-from StandaloneGUIKafkaPKG import StandaloneGUIKafkaPKG
-from DiagramInfoDialog import DiagramInfoDialog
 
 if getattr(builtins, "GUI_FLAG", True):
 	from DetachedFrame import DetachedFrame
 	from AttributeEditor import AttributeEditor, QuickAttributeEditor
 	from PropertiesGridCtrl import PropertiesGridCtrl
+	### GUI-only exporters/dialogs (they import wx, which is absent in nogui)
+	from StandaloneGUIKafkaPKG import StandaloneGUIKafkaPKG
+	from DiagramInfoDialog import DiagramInfoDialog
 
 # Global Stuff -------------------------------------------------
 clipboard = []
@@ -3368,6 +3369,14 @@ if getattr(builtins, "GUI_FLAG", True):
 				item.OnSelect(None)
 
 				if isinstance(item, Connectable):
+					### normalize port counts that may have been stored as strings
+					### (legacy .dsp files, plugins or AI-generated structures)
+					try:
+						item.input = int(item.input)
+						item.output = int(item.output)
+					except (TypeError, ValueError):
+						item.input = item.output = 0
+
 					### display the label of input ports if exist
 					for n in range(item.input):
 						self.nodes.append(INode(item, n, self, item.getInputLabel(n)))
