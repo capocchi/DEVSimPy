@@ -252,12 +252,15 @@ class StandaloneNoGUI:
 		assert self.yaml.endswith(".yaml"), _("YAML file name must end with '.yaml'!")
 		assert os.path.exists(self.yaml), _("YAML file must exist!")
 
-		### list of dir to zip
-		self.dirnames_abs = map(pathlib.Path, StandaloneNoGUI.DIRNAMES)
+		### directories to embed, resolved against this file's directory (the
+		### DEVSimPy package folder) and NOT the current working directory.
+		### Otherwise Mixins/, DomainInterface/, Patterns/ and DEVSKernel/ are
+		### silently skipped whenever DEVSimPy is launched from another folder.
+		self.dirnames_abs = [pathlib.Path(d) for d in StandaloneNoGUI.DIRNAMES]
 
 		### if simulation kernel need to by zipped
-		if self.add_sim_kernel:
-			StandaloneNoGUI.DIRNAMES.append("DEVSKernel/")
+		if self.add_sim_kernel and pathlib.Path("DEVSKernel/") not in self.dirnames_abs:
+			self.dirnames_abs.append(pathlib.Path("DEVSKernel/"))
 
 	def GetDockerSpec(self):
 		"""docker Spec"""
@@ -441,31 +444,44 @@ services:
 
 			if self.add_sim_kernel:
 				### add all dependancies (directories) needed to execute devsimpy-nogui
-				self.logger.info(f"Adding {len(list(self.dirnames_abs))} dependency directories")
-				self.dirnames_abs = map(pathlib.Path, StandaloneNoGUI.DIRNAMES)
-				for dirname in self.dirnames_abs:
-					dirname = os.path.join(dirname)
-					self.logger.info(f"Processing directory: {dirname}")
+				### NB: dirnames are relative to the DEVSimPy package directory, so
+				### resolve them against this file's folder (not the CWD).
+				package_dir = os.path.dirname(os.path.abspath(__file__))
+				dirnames_list = list(self.dirnames_abs)
+				self.logger.info(f"Adding {len(dirnames_list)} dependency directories")
+
+				for dirname in dirnames_list:
+					dirname_abs = os.path.join(package_dir, str(dirname))
+					self.logger.info(f"Processing directory: {dirname_abs}")
+
+					if not os.path.isdir(dirname_abs):
+						self.logger.warning(f"Directory does not exist, skipping: {dirname_abs}")
+						sys.stderr.write(
+							_(f"\nWarning: directory not found, skipping: {dirname_abs}\n")  # noqa: INT001
+						)
+						continue
 
 					# Call the function to retrieve all files and folders of the assigned directory
-					filePaths = retrieve_file_paths(dirname)
-					self.logger.info(f"Found {len(filePaths)} files in {dirname}")
+					filePaths = retrieve_file_paths(dirname_abs)
+					self.logger.info(f"Found {len(filePaths)} files in {dirname_abs}")
 
-					### select only the selected simulation kernel
-					if "DEVSKernel" in os.path.abspath(dirname):
-						self.logger.info(f"Using kernel: {self.kernel}")
-						new_dirname = os.path.join(dirname, self.kernel)
-						filePaths = retrieve_file_paths(new_dirname)
-						### add __init__.py of Kernel dir only if it exists
-						init_file = os.path.join(dirname, "__init__.py")
-						if os.path.exists(init_file):
-							filePaths.append(init_file)
-						self.logger.info(f"Kernel files added: {len(filePaths)} files")
+					### DEVSKernel/Strategies.py imports *every* backend
+					### (PyDEVS, PyPDEVS, BrokerDEVS) at module load and
+					### Patterns/Factory.py resolves strategy classes from that
+					### namespace, so the whole DEVSKernel tree must be shipped
+					### (the bundled pypdevs engine is only imported dynamically
+					### at simulation time).
+					if "DEVSKernel" in os.path.abspath(dirname_abs):
+						self.logger.info(
+							"DEVSKernel: shipping all backends (required by Strategies.py cross-imports)"
+						)
 
 					for file in filePaths:
 						if "__pycache__" not in file and os.path.exists(file):
-							self.logger.info(f"Adding file: {file}")
-							archive.write(file)
+							### store the path relative to the DEVSimPy package directory
+							arcname = os.path.relpath(file, package_dir).replace(os.sep, "/")
+							self.logger.info(f"Adding file: {file} as {arcname}")
+							archive.write(file, arcname=arcname)
 
 				###################################################################
 				###
