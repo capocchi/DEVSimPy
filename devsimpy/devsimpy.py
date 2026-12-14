@@ -67,6 +67,18 @@ parser.read(os.path.join(os.path.expanduser("~"), "devsimpy.ini"))
 section, option = ("wxversion", "to_load")
 ini_exist = parser.has_option(section, option)
 
+### Under a Wayland session, wxGTK (GTK3 native Wayland backend) does not support
+### drawing with wx.ClientDC/overlays and its drag and drop between widgets is unreliable:
+### library models cannot be dropped on the canvas and ports/selection feedback are not drawn.
+### Run through XWayland (X11 backend) instead, unless DEVSIMPY_WAYLAND=1 is set.
+if (
+	sys.platform.startswith("linux")
+	and os.environ.get("DEVSIMPY_WAYLAND") != "1"
+	and (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("XDG_SESSION_TYPE") == "wayland")
+	and os.environ.get("DISPLAY")
+):
+	os.environ["GDK_BACKEND"] = "x11"
+
 import wx
 
 _ = wx.GetTranslation
