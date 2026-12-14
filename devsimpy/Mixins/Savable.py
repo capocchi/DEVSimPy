@@ -52,12 +52,14 @@ except ImportError:
 
 try:
 	from ruamel.yaml import YAML
+	from ruamel.yaml.representer import RepresenterError
 	import ruamel.yaml as ruamel
 
 	builtins.YAML_IMPORT = True
 except ImportError:
 	try:
 		import ruamel_yaml as ruamel  # type: ignore
+		from ruamel_yaml.representer import RepresenterError  # type: ignore
 	except ImportError:
 		builtins.YAML_IMPORT = False
 		sys.stdout.write(
@@ -665,7 +667,7 @@ class DumpYAMLFile(DumpBase):
 			with open(fileName, "w") as yf:
 				yaml.dump(PickledCollection(obj_dumped), stream=yf)
 
-		except AttributeError as error:  
+		except (AttributeError, RepresenterError) as error:  
 			sys.stderr.write(
 				f"Warning: First attempt to save YAML failed, retrying in 'unsafe' mode: {error}\n"
 			)

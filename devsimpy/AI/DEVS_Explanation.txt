@@ -145,9 +145,10 @@ Messages and output
 
 - Construct messages as Message(value, time). For outputs, the usual time is
   self.timeNext, the imminent time of the atomic model.
-- Send with self.poke(output_port, Message(value, self.timeNext)). poke is a
+- Send with self.poke(self.OPorts[i], Message(value, self.timeNext)) where i is the interger corresponding to the index of the output port. poke is a
   side effect in PyDEVS and returns a mapping in the PyPDEVS compatibility
-  adapter. For code intended to work with both, collect non-empty poke results
+  adapter.
+  For code intended to work with both, collect non-empty poke results
   and return the resulting output mapping; do not depend on a truthy return
   from poke. If there are no outputs, return an empty mapping.
 - Do not directly edit simulator-owned myInput, myOutput, IPorts, or OPorts.

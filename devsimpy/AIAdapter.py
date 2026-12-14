@@ -34,6 +34,7 @@ from abc import ABC, abstractmethod
 import re
 import socket
 import subprocess
+import textwrap
 import builtins
 
 try:
@@ -412,7 +413,8 @@ class DevsAIAdapter(ABC):
 			)
 
 			# handle indentation and codeblock markers
-			response = self.parse_codeblock_marker(response)
+			response = self._clean_generated_chunk(response)
+
 			if function_name != json_fields_functions[0]:
 				response = self.indent_code(response)
 
@@ -421,9 +423,11 @@ class DevsAIAdapter(ABC):
 			model_code += f"{response}\n"
 			if stop_event is not None and stop_event.is_set():
 				break
-		# check indentation in code before return
-		model_code = model_code.replace("    ", "\t")
-		return model_code
+
+		# the chunks must share a single tab-based indentation
+		from CoupledStructure import normalize_code_indentation
+
+		return normalize_code_indentation(model_code)
 
 	@abstractmethod
 	def generate_model_json(self, prompt, on_token=None, stop_event=None):
@@ -443,26 +447,60 @@ class DevsAIAdapter(ABC):
 		pass  # noqa: PIE790
 
 	def parse_codeblock_marker(self, code):
-		"""Return code without codeblock marker."""
-		pattern = r"^```(?:\w+)?\s*\n(.*?)(?=^```)```"
-		match = re.search(
-			pattern, code, re.DOTALL | re.MULTILINE
-		)  # .DOTALL permet à `.` de correspondre aux sauts de ligne
+		"""Return code without codeblock marker.
+
+		The fence may be preceded by prose or leading whitespace and its
+		language tag is optional. A stray fence line (for example from a
+		truncated answer) is removed as well.
+		"""
+		text = str(code or "").replace("\r\n", "\n").replace("\r", "\n")
+		pattern = r"```[ \t]*(?:python|py)?[ \t]*\n(.*?)(?:\n[ \t]*```|```|\Z)"
+		match = re.search(pattern, text, re.DOTALL | re.IGNORECASE)
 
 		if match:
 			# Si un bloc est trouvé, on retourne le code à l'intérieur des backticks
 			return match.group(1)
-		else:
-			# Sinon, on retourne le code original sans modification
-			return code
+
+		# Sinon, on retire les lignes de fence orphelines
+		return re.sub(r"^[ \t]*```[^\n]*$", "", text, flags=re.MULTILINE)
+
+	@staticmethod
+	def _strip_prose_before_code(code):
+		"""Return ``code`` from its first Python statement."""
+		lines = str(code or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+
+		for index, line in enumerate(lines):
+			if re.match(
+				r"^[ \t]*(?:from\s+\S+\s+import|import\s+\S|class\s+\w|def\s+\w|@\w)",
+				line,
+			):
+				return "\n".join(lines[index:])
+
+		return "\n".join(lines)
+
+	def _clean_generated_chunk(self, code):
+		"""Return one generated function without prose or extra indentation.
+
+		Every chunk is dedented before its class-level indentation is added:
+		an answer that is already indented would otherwise produce an
+		unexpected indent once the class body tab is prepended.
+		"""
+		from CoupledStructure import normalize_code_indentation
+
+		text = self.parse_codeblock_marker(code)
+		text = self._strip_prose_before_code(text)
+		text = textwrap.dedent(text).strip("\n")
+
+		return normalize_code_indentation(text)
 
 	def indent_code(self, code: str):
-		"""Add a tab to every line in the provided code.
+		"""Add a tab to every non-blank line in the provided code.
 		Used to avoid indentation errors when generating a class function by function
 		"""
 		indented_lines = []
 		for line in code.splitlines(True):
-			indented_lines.append("\t")
+			if line.strip():
+				indented_lines.append("\t")
 			indented_lines.append(line)
 
 		return "".join(indented_lines)

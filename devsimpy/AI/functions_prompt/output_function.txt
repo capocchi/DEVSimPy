@@ -1,6 +1,6 @@
 Generate only the atomic `outputFnc(self)` method requested.
 
-DEVSimPy invokes outputFnc immediately before intTransition for an imminent model. Use the current state to determine outputs; do not advance or mutate state here. Send each payload through the correct entry in self.OPorts with `self.poke(port, Message(payload, self.timeNext))`. Import Message from `DomainInterface.Object` if not already imported. Do not write directly to myOutput or edit port internals.
+DEVSimPy invokes outputFnc immediately before intTransition for an imminent model. Use the current state to determine outputs; do not advance or mutate state here. Send each payload through the correct entry in self.OPorts with `self.poke(self.OPorts[i], Message(payload, self.timeNext))` with i the index of the output port. Import Message from `DomainInterface.Object` if not already imported. Do not write directly to myOutput or edit port internals.
 
 outputFnc emits once for the current imminent event. It does not schedule recurrence. For periodic output, intTransition must reschedule the next event with holdIn after this method returns.
 

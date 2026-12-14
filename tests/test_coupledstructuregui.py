@@ -249,6 +249,52 @@ def run_checks():
 		)
 		menu.Destroy()
 
+		### a coupled model generated from the request alone has no SES yet:
+		### its archive keeps the request and the structure, and the Edit
+		### submenu must still reopen the SES Generator
+		request_block = Container.ContainerBlock("NoSES")
+		request_block.model_path = ""
+		request_block.ses_payload = {
+			"version": ses_generator.SES_PAYLOAD_VERSION,
+			"ses": None,
+			"prompt": "Build a line",
+			"structure": {"name": "NoSES", "submodels": []},
+		}
+
+		if was_disabled and ses_generator.PLUGIN_NAME in (
+			ses_generator.PluginManager.disabled_plugin
+		):
+			ses_generator.PluginManager.disabled_plugin.remove(ses_generator.PLUGIN_NAME)
+
+		request_menu = Menu.ShapePopupMenu(request_block, MenuEvent(MenuCanvas()))
+		try:
+			ses_generator.add_ses_menu(request_menu, request_block)
+		finally:
+			if was_disabled:
+				ses_generator.PluginManager.disabled_plugin.append(
+					ses_generator.PLUGIN_NAME
+				)
+
+		request_edit = next(
+			(
+				item
+				for item in request_menu.GetMenuItems()
+				if item.GetItemLabelText() == "Edit"
+			),
+			None,
+		)
+		request_labels = (
+			[item.GetItemLabelText() for item in request_edit.GetSubMenu().GetMenuItems()]
+			if request_edit is not None
+			else []
+		)
+		check(
+			"coupled model without SES still offers the SES Generator",
+			request_labels == ["Model", ses_generator.MENU_LABEL],
+			request_labels,
+		)
+		request_menu.Destroy()
+
 		input_port = next(s for s in shapes if isinstance(s, Container.iPort))
 		output_port = next(s for s in shapes if isinstance(s, Container.oPort))
 

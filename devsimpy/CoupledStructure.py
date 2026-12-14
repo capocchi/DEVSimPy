@@ -26,6 +26,7 @@ import pickle
 import re
 import shutil
 import sys
+import textwrap
 import zipfile
 
 ### Names accepted for the coupled model external ports in a connection
@@ -465,6 +466,223 @@ def _rename_class(code, old_name, new_name):
 	)
 
 
+### a Markdown fence opened anywhere, with or without a language tag
+CODE_FENCE_PATTERN = re.compile(
+	r"```[ \t]*(?:python|py)?[ \t]*\n(.*?)(?:\n[ \t]*```|```|\Z)",
+	re.DOTALL | re.IGNORECASE,
+)
+
+### a line that starts actual Python code (used to drop leading prose)
+CODE_START_PATTERN = re.compile(
+	r"^[ \t]*(?:from\s+\S+\s+import|import\s+\S|class\s+\w|def\s+\w|@\w)",
+)
+
+
+def _code_from_markdown(text):
+	"""Return the Python code contained in a Markdown fence.
+
+	The fence may start anywhere in the answer (some models add a sentence
+	before it), and the language tag is optional. When several blocks are
+	present, the one declaring a class is preferred.
+	"""
+	blocks = CODE_FENCE_PATTERN.findall(text)
+
+	if not blocks:
+		### remove the stray fence lines left by an unclosed block
+		return re.sub(r"^[ \t]*```[^\n]*$", "", text, flags=re.MULTILINE)
+
+	for block in blocks:
+		if re.search(r"^[ \t]*class\s+\w+", block, re.MULTILINE):
+			return block
+
+	return max(blocks, key=len)
+
+
+def _strip_leading_prose(text):
+	"""Return ``text`` from its first Python statement."""
+	lines = str(text or "").split("\n")
+
+	for index, line in enumerate(lines):
+		if CODE_START_PATTERN.match(line):
+			return "\n".join(lines[index:])
+
+	return "\n".join(lines)
+
+
+def normalize_code_indentation(code):
+	"""Return ``code`` with its leading whitespace rewritten as tabs.
+
+	The block structure is preserved: a line indented deeper than the
+	previous meaningful line opens a level, a line indented like an
+	enclosing line returns to that level. Mixed tabs and spaces (a frequent
+	LLM defect) are accepted, and the alignment inside parentheses does not
+	affect the levels.
+	"""
+	lines = str(code or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+	widths = []
+
+	for line in lines:
+		if not line.strip():
+			widths.append(None)
+			continue
+
+		expanded = line.expandtabs(4)
+		widths.append(len(expanded) - len(expanded.lstrip(" ")))
+
+	### (indentation width, block level) of the enclosing blocks
+	stack = [(0, 0)]
+	normalized = []
+
+	for line, width in zip(lines, widths):
+		if width is None:
+			normalized.append("")
+			continue
+
+		if width == 0:
+			normalized.append(line.lstrip(" \t"))
+			continue
+
+		while len(stack) > 1 and width < stack[-1][0]:
+			stack.pop()
+
+		if width == stack[-1][0]:
+			level = stack[-1][1]
+		else:
+			level = stack[-1][1] + 1
+			stack.append((width, level))
+
+		normalized.append("\t" * level + line.lstrip(" \t"))
+
+	return "\n".join(normalized)
+
+
+def _dedent_class_block(text):
+	"""Move a class declaration nested in prose back to column zero."""
+	match = re.search(r"^([ \t]+)class\s+\w+", text, re.MULTILINE)
+
+	if not match:
+		return text
+
+	prefix = match.group(1)
+	lines = []
+
+	for line in text.split("\n"):
+		lines.append(line.removeprefix(prefix))
+
+	return "\n".join(lines)
+
+
+def _wrap_in_class(text, class_name):
+	"""Wrap top-level methods in the expected atomic model class.
+
+	Some models forget the class declaration and only return the DEVS
+	methods. The imports are kept at module level and the remaining code
+	becomes the class body.
+	"""
+	if re.search(r"^[ \t]*class\s+\w+", text, re.MULTILINE):
+		return text
+
+	lines = text.split("\n")
+	split = 0
+
+	while split < len(lines):
+		stripped = lines[split].strip()
+
+		if not stripped or stripped.startswith("#") or re.match(
+			r"^(?:from\s+\S+\s+import|import\s+\S)",
+			lines[split],
+		):
+			split += 1
+			continue
+
+		break
+
+	header = lines[:split]
+	body = lines[split:]
+
+	while body and not body[0].strip():
+		body.pop(0)
+
+	if not body or not any(
+		re.match(r"^[ \t]*(?:def\s+\w|@\w)", line) for line in body
+	):
+		return text
+
+	if not any("DomainBehavior" in line for line in header):
+		header.append("from DomainInterface import DomainBehavior")
+
+	class_name = _sanitize_identifier(class_name, "GeneratedModel")
+	header += ["", f"class {class_name}(DomainBehavior):"]
+	body = ["\t" + line if line.strip() else line for line in body]
+
+	return "\n".join(header + body)
+
+
+def sanitize_generated_code(code, class_name=None):
+	"""Return a compilable atomic source from an AI-generated answer.
+
+	LLMs sometimes wrap the answer in a Markdown fence, add a sentence before
+	the code, indent the whole block, or mix spaces and tabs. The usual
+	defects are repaired candidate by candidate; every candidate is compiled
+	and must declare a class. An empty string is returned when no candidate is
+	valid Python, so the caller can fall back to an empty atomic model.
+	"""
+	text = (
+		str(code or "")
+		.replace("\r\n", "\n")
+		.replace("\r", "\n")
+		.replace("\ufeff", "")
+		.replace("\u200b", "")
+		.strip("\n")
+	)
+
+	if not text.strip():
+		return ""
+
+	candidates = []
+
+	def add(candidate):
+		if not candidate:
+			return
+
+		candidate = candidate.strip("\n")
+
+		if candidate.strip() and candidate not in candidates:
+			candidates.append(candidate)
+
+	bases = [text]
+	fenced = _code_from_markdown(text)
+
+	if fenced != text:
+		bases.append(fenced)
+
+	for base in bases:
+		tabs = normalize_code_indentation(base)
+		code_only = _strip_leading_prose(base)
+		add(base)
+		add(_dedent_class_block(base))
+		add(textwrap.dedent(base))
+		add(textwrap.dedent(code_only))
+		add(tabs)
+		add(_dedent_class_block(tabs))
+		add(normalize_code_indentation(_strip_leading_prose(tabs)))
+		add(_wrap_in_class(normalize_code_indentation(textwrap.dedent(code_only)), class_name))
+
+	for candidate in candidates:
+		try:
+			compile(candidate, "<generated>", "exec")
+		except (SyntaxError, ValueError, TypeError):
+			continue
+
+		if _class_name_from_code(candidate) is None:
+			continue
+
+		### generated archives keep the usual trailing newline of a Python file
+		return candidate if candidate.endswith("\n") else f"{candidate}\n"
+
+	return ""
+
+
 def _normalize_generate_mode(raw_submodel):
 	"""Return the validated ``generate`` mode of a raw submodel."""
 	mode = str(raw_submodel.get("generate", "existing") or "existing").strip().lower()
@@ -663,7 +881,20 @@ def generate_submodel_code(
 	if stop_event is not None and stop_event.is_set():
 		return ""
 
-	return code
+	### the LLM answer may be wrapped, indented or mixed with prose: repair it
+	### now so a malformed answer never reaches the archive compile check
+	sanitized = sanitize_generated_code(
+		code,
+		class_name=generated_submodel_class_name(submodel.get("label") or "Submodel"),
+	)
+
+	if not sanitized:
+		raise CoupledStructureError(
+			f"The code generated for submodel '{submodel.get('label') or 'Submodel'}' "
+			"is not valid Python."
+		)
+
+	return sanitized
 
 
 
@@ -1598,12 +1829,21 @@ def _prepare_generated_submodel(submodel, base_dir, coupled_stem):
 	python_entry = f"{archive_name}.py"
 	archive = os.path.join(base_dir, f"{archive_name}.amd")
 
-	code = str(submodel.get("code") or "").strip()
+	raw_code = str(submodel.get("code") or "").strip()
+	code = sanitize_generated_code(raw_code, class_name=class_name) if raw_code else ""
 
 	if code:
 		### the class name must match the name of the code block
 		code = _rename_class(code, _class_name_from_code(code), class_name)
 	else:
+		if raw_code:
+			### the answer could not be repaired: fall back to an empty model
+			### instead of aborting the whole coupled model generation
+			sys.stderr.write(
+				f"Submodel '{label}': the generated code is not valid Python, "
+				"an empty atomic model is used instead.\n"
+			)
+
 		### no code was generated (or the user removed it): use a stub
 		code = stub_atomic_code(
 			class_name,
