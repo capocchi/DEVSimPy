@@ -1177,6 +1177,15 @@ class EditionNotebook(wx.Notebook):
 		self.pages.append(newPage)
 		self.AddPage(newPage, title, imageId=0)
 
+		### theme the new editor page when dark mode is enabled
+		try:
+			import Theme
+
+			if Theme.IsDarkMode():
+				Theme.ApplyToWindow(newPage)
+		except Exception:  # noqa: S110
+			pass
+
 	### NOTE: EditionNotebook :: GetPageByName => Return the page with the required name
 	def GetPageByName(self, name=""):
 		"""Get the page with the required name"""

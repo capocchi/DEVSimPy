@@ -99,7 +99,7 @@ class DragList(wx.ListCtrl):
 			self.SetItemData(idx, i[1])
 			for j in range(1, self.GetColumnCount()):
 				try:  # Target list can have more columns than source
-					self.SetStringItem(idx, j, i[2 + j])
+					self.SetItem(idx, j, i[2 + j])
 				except Exception:  # noqa: S110
 					pass  # ignore the extra columns
 			index += 1

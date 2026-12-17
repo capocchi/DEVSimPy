@@ -126,8 +126,8 @@ class VirtualList(wx.ListCtrl, ListCtrlAutoWidthMixin, ColumnSorterMixin):
 			)
 			report.SetBitmap(load_and_resize_image("mail.png"))
 
-			menu.AppendItem(edit)
-			menu.AppendItem(report)
+			menu.Append(edit)
+			menu.Append(report)
 
 			menu.Bind(wx.EVT_MENU, self.OnEditor, id=edit.GetId())
 			menu.Bind(wx.EVT_MENU, self.OnReport, id=report.GetId())
