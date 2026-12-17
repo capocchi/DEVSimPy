@@ -17,6 +17,11 @@
 
 import sys
 
+import wx
+
+from Editor import AIEditorAssistantPanel
+from Mixins.AI_SessionMixin import AI_SessionMixin
+
 
 ### Example 1: Basic usage with inheritance ###
 
@@ -72,7 +77,7 @@ class EnhancedAIPanel(AIEditorAssistantPanel, AI_SessionMixin):
 ### Example 3: Manual integration without inheritance ###
 
 # Option B: Manual composition (if you cannot change class hierarchy)
-class MyAIPanel(wx.Panel):
+class ManualAIPanel(wx.Panel):
     """AI panel with manually added session storage."""
     
     def __init__(self, parent, editor_host=None):
@@ -142,9 +147,6 @@ class FullyIntegratedAIPanel(AIEditorAssistantPanel, AI_SessionMixin):
 
 def setup_ai_panel_with_sessions(editor_host):
     """Setup AI panel with session storage capabilities."""
-    
-    from Editor import AIEditorAssistantPanel
-    from Mixins.AI_SessionMixin import AI_SessionMixin
     
     # Create enhanced panel
     panel = EnhancedAIPanel(
