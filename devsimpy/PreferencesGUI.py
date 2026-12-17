@@ -188,6 +188,12 @@ class GeneralPanel(wx.Panel):
 		self.cb11.SetValue(builtins.NOTIFICATION)
 		optionsBox.Add(self.cb11, 0, wx.ALL, 5)
 
+		# Dark mode checkbox
+		self.cb_dark = wx.CheckBox(self, wx.NewIdRef(), _("Enable dark mode"))
+		self.cb_dark.SetToolTip(_("Apply a dark theme to the whole application"))
+		self.cb_dark.SetValue(bool(getattr(builtins, "DARK_MODE", False)))
+		optionsBox.Add(self.cb_dark, 0, wx.ALL, 5)
+
 		mainSizer.Add(optionsBox, 0, wx.EXPAND | wx.ALL, 10)
 
 		# ============================================================
@@ -245,6 +251,8 @@ class GeneralPanel(wx.Panel):
 			changes.append(_("Transparency"))
 		if self.OnNotificationChanged(event):
 			changes.append(_("Notifications"))
+		if self.OnDarkModeChanged(event):
+			changes.append(_("Dark mode"))
 		if self.OnwxPythonVersionChanged(event):
 			changes.append(_("wxPython version"))
 
@@ -371,6 +379,28 @@ class GeneralPanel(wx.Panel):
 
 		if new_val != old_val:
 			builtins.NOTIFICATION = new_val
+			return True
+		return False
+
+	def OnDarkModeChanged(self, event):
+		"""Update the dark mode option"""
+		new_val = self.cb_dark.GetValue()
+		old_val = bool(getattr(builtins, "DARK_MODE", False))
+
+		if new_val != old_val:
+			builtins.DARK_MODE = new_val
+			try:
+				import Theme
+
+				Theme.SetDarkMode(new_val)
+			except Exception as e:
+				wx.LogError(f"Error applying dark mode: {e!s}")
+			try:
+				mainW = getTopLevelWindow()
+				if mainW is not None and hasattr(mainW, "SaveUserSettings"):
+					mainW.SaveUserSettings()
+			except Exception:  # noqa: S110
+				pass
 			return True
 		return False
 

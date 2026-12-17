@@ -373,6 +373,15 @@ class MainApplication(wx.Frame):
 
 		self.Show()
 
+		### apply the persisted palette to the existing windows
+		try:
+			import Theme
+
+			Theme.SetDarkMode(bool(getattr(builtins, "DARK_MODE", False)), native=False)
+			Theme.StartWatcher(self)
+		except Exception as e:
+			sys.stdout.write(f"Dark mode initialization failed: {e}\n")
+
 	def GetVersion(self):
 		return __version__
 
@@ -855,6 +864,17 @@ class MainApplication(wx.Frame):
 		for i in (3, 8, 12, 17, 21, 23):
 			tb.InsertSeparator(i)
 
+		### dark mode toggle button, pushed to the right side of the toolbar
+		tb.AddStretchableSpace()
+		tb.AddTool(
+			Menu.ID_DARK_MODE,
+			"",
+			load_and_resize_image("dark.png"),
+			shortHelp=_("Dark mode"),
+			kind=wx.ITEM_CHECK,
+		)
+		tb.ToggleTool(Menu.ID_DARK_MODE, bool(getattr(builtins, "DARK_MODE", False)))
+
 		### undo and redo button desabled
 		tb.EnableTool(wx.ID_UNDO, False)
 		tb.EnableTool(wx.ID_REDO, False)
@@ -902,6 +922,7 @@ class MainApplication(wx.Frame):
 		self.Bind(wx.EVT_TOOL, self.OnDownWard, id=ID_DOWNWARD)
 
 		self.Bind(wx.EVT_TOOL, self.OnShowToolbarHelp, id=ID_TOOLBAR_INFO)
+		self.Bind(wx.EVT_TOOL, self.OnDarkMode, id=Menu.ID_DARK_MODE)
 		tb.Realize()
 
 		# self.SetToolBar(tb)
@@ -2635,6 +2656,26 @@ class MainApplication(wx.Frame):
 		frame.Show()
 
 	###
+	def OnDarkMode(self, event):
+		"""Enable or disable the dark theme."""
+
+		enabled = bool(event.IsChecked())
+		builtins.DARK_MODE = enabled
+
+		try:
+			import Theme
+
+			Theme.SetDarkMode(enabled)
+		except Exception as e:
+			sys.stdout.write(f"Dark mode not applied: {e}\n")
+			return
+
+		try:
+			self.SaveUserSettings()
+		except Exception:  # noqa: S110
+			pass
+
+	###
 	@BuzyCursorNotification
 	def OnProfiling(self, event):
 		"""Simulation profiling for fn file."""
@@ -3251,6 +3292,15 @@ class DEVSimPyApp(wx.App, wit.InspectionMixin):
 
 		wx.SystemOptions.SetOption("mac.window-plain-transition", 1)
 		self.SetAppName("DEVSimPy")
+
+		### request the native appearance before any window exists: some toolkits
+		### recreate the existing windows when the appearance changes
+		try:
+			import Theme
+
+			Theme.SetDarkMode(bool(getattr(builtins, "DARK_MODE", False)), apply=False)
+		except Exception as e:
+			sys.stdout.write(f"Native appearance not applied: {e}\n")
 
 		# start our application with splash
 		splash = AdvancedSplashScreen(self)

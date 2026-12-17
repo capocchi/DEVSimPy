@@ -2079,6 +2079,11 @@ if getattr(builtins, "GUI_FLAG", True):
 			pdc.SetBackground(backBrush)
 			pdc.Clear()
 
+			### keep the labels readable with the current theme
+			foreColour = self.GetForegroundColour()
+			if foreColour.IsOk():
+				pdc.SetTextForeground(foreColour)
+
 			### to insure the correct redraw when window is scolling
 			### http://markmail.org/thread/hytqkxhpdopwbbro#query:+page:1+mid:635dvk6ntxsky4my+state:results
 			self.PrepareDC(pdc)

@@ -109,6 +109,15 @@ class GeneralNotebook(Printable):
 
 		self.SetSelection(self.GetPageCount() - 1)
 
+		### theme the new canvas when dark mode is enabled
+		try:
+			import Theme
+
+			if Theme.IsDarkMode():
+				Theme.ApplyToWindow(newPage)
+		except Exception:  # noqa: S110
+			pass
+
 	def OnClearPage(self, evt):
 		"""Clear page.
 

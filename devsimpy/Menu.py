@@ -25,6 +25,7 @@
 import wx
 import os
 import platform
+import builtins
 
 from abc import ABC, abstractmethod
 from tempfile import gettempdir
@@ -100,6 +101,7 @@ ID_EXIT_DIAGRAM = wx.NewIdRef()
 
 # Setting menu identifiers
 ID_PREFERENCES = wx.NewIdRef()
+ID_DARK_MODE = wx.NewIdRef()
 ID_PROFILE = wx.NewIdRef()
 ID_DELETE_PROFILES = wx.NewIdRef()
 ID_FRENCH_LANGUAGE = wx.NewIdRef()
@@ -642,6 +644,13 @@ class SettingsMenu(Menu):
 		pref_item = wx.MenuItem(
 			self.menu, ID_PREFERENCES, _("Preferences"), _("Advanced setting options")
 		)
+		dark_item = wx.MenuItem(
+			self.menu,
+			ID_DARK_MODE,
+			_("Dark mode"),
+			_("Toggle the dark theme"),
+			kind=wx.ITEM_CHECK,
+		)
 		fritem = wx.MenuItem(
 			languagesSubmenu, ID_FRENCH_LANGUAGE, _("French"), _("French interface")
 		)
@@ -662,8 +671,11 @@ class SettingsMenu(Menu):
 		AppendMenu(self.menu, ID_PROFILE, _("Profile"), ProfileFileMenu(parent).get())
 
 		self.AppendItem(pref_item)
+		self.AppendItem(dark_item)
 
 		parent = parent.GetParent()
+
+		dark_item.Check(bool(getattr(builtins, "DARK_MODE", False)))
 
 		fritem.Enable(parent.language != "fr")
 		enitem.Enable(parent.language != "en")
@@ -671,6 +683,7 @@ class SettingsMenu(Menu):
 		parent.Bind(wx.EVT_MENU, parent.OnFrench, id=ID_FRENCH_LANGUAGE)
 		parent.Bind(wx.EVT_MENU, parent.OnEnglish, id=ID_ENGLISH_LANGUAGE)
 		parent.Bind(wx.EVT_MENU, parent.OnAdvancedSettings, id=ID_PREFERENCES)
+		parent.Bind(wx.EVT_MENU, parent.OnDarkMode, id=ID_DARK_MODE)
 
 
 class HelpMenu(Menu):
