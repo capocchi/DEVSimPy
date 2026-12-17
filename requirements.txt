@@ -20,6 +20,7 @@ ruamel.yaml
 chart_studio
 matplotlib>=3.10.8 ; python_version < "3.15"
 matplotlib>=3.11.2 ; python_version >= "3.15"
+networkx
 numpy
 plotly>=4.1.0
 
