@@ -72,7 +72,8 @@ jobs:
           "test_yamlexportgui.py",
           "test_spreadsheet.py",
           "test_xmlmodule.py",
-          "test_standalonegui.py"
+          "test_standalonegui.py",
+          "test_theme.py"
           )
 
           foreach ($file in $FILES) {

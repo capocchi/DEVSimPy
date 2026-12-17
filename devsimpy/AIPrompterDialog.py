@@ -768,7 +768,7 @@ class AIPrompterDialog(wx.Dialog):
 				inputs=self.inputs,
 				outputs=self.outputs,
 			)
-		except Exception as error:  # noqa: BLE001
+		except Exception as error:
 			self.structure_preview.SetMessage(
 				_("Preview unavailable:\n{}").format(str(error))
 			)

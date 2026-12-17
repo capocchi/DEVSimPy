@@ -89,11 +89,11 @@ def atomicCode(label):
 
 \"\"\"
 -------------------------------------------------------------------------------
- Name:          		%s.py
+ Name:          		{}.py
  Model description:     <description>
- Authors:       		%s
+ Authors:       		{}
  Organization:  		<your organization>
- Current date & time:   %s
+ Current date & time:   {}
  License:       		GPL v3.0
 -------------------------------------------------------------------------------
 \"\"\"
@@ -104,8 +104,8 @@ from DomainInterface import DomainBehavior
 from DomainInterface.Object import Message
 
 ### Model class ----------------------------------------------------------------
-class %s(DomainBehavior):"""
-		% (  # noqa: UP031
+class {}(DomainBehavior):"""
+		.format(
 			label,
 			os.path.split(os.path.expanduser("~"))[-1],
 			datetime.datetime.now(),  # noqa: DTZ005
@@ -114,8 +114,8 @@ class %s(DomainBehavior):"""
 	)
 
 	code += (
-		"""
-	''' DEVS Class for the model %s
+		f"""
+	''' DEVS Class for the model {label}
 	'''
 
 	def __init__(self):
@@ -137,7 +137,7 @@ class %s(DomainBehavior):"""
 		'''
 		if len(self.OPorts) > 0:
 			self.poke(self.OPorts[0], Message(1, self.timeNext))
-		return {}
+		return {{}}
 
 	@transition("internal")
 	def intTransition(self):
@@ -159,7 +159,6 @@ class %s(DomainBehavior):"""
 
 ### add confluent function only for PyPDEVS.
 """
-		% label
 	)
 
 	code += (
@@ -201,18 +200,18 @@ def coupledCode(label):
 
 \"\"\"
 -------------------------------------------------------------------------------
- Name:      			%s.py
+ Name:      			{}.py
  Model description:     <description>
- Authors:   			%s
- Date:     				%s
+ Authors:   			{}
+ Date:     				{}
 -------------------------------------------------------------------------------
 \"\"\"
 
 
 from DomainInterface import DomainStructure
 
-class %s(DomainStructure):"""
-		% (  # noqa: UP031
+class {}(DomainStructure):"""
+		.format(
 			label,
 			os.path.split(os.path.expanduser("~"))[-1],
 			datetime.datetime.now(),  # noqa: DTZ005

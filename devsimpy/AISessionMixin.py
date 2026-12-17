@@ -5,6 +5,8 @@ to the AIEditorAssistantPanel, allowing users to store, load, and remove
 AI assistant sessions in JSON files within the .amd zip file structure.
 """
 
+from __future__ import annotations
+
 import os
 import json
 from pathlib import Path
@@ -193,7 +195,7 @@ class AISessionMixin:
 # Convenience functions for standalone use
 
 
-def get_session_path(model_path: str, session_dir: str = None) -> Path | None:
+def get_session_path(model_path: str, session_dir: str | None = None) -> Path | None:
 	"""Get session path for a model (standalone function).
 
 	Args:
