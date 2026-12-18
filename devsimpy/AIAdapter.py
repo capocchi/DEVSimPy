@@ -42,11 +42,14 @@ try:
 except ImportError:
 	pass
 
-import wx
+import gettext
+
+if getattr(builtins, "GUI_FLAG", True):
+	import wx
+
 import os
 import sys
 import urllib.request
-import gettext
 import pathlib
 
 from typing import Literal
@@ -592,8 +595,11 @@ class AdapterFactory:
 
 	@staticmethod
 	def _show_error(message):
-		"""Affiche un message d'erreur sous forme de toast avec wx."""
-		wx.MessageBox(message, _("Error"), wx.ICON_ERROR)
+		"""Display an error message in the GUI, or on stderr in no-GUI mode."""
+		if getattr(builtins, "GUI_FLAG", True):
+			wx.MessageBox(message, _("Error"), wx.ICON_ERROR)
+		else:
+			sys.stderr.write(str(message) + "\n")
 
 
 ##########################################################

@@ -24,7 +24,10 @@
 #   - set the active API URL of the provider (-ai_api_url);
 #   - store the OpenAI API key used by ChatGPT (-ai_api_key);
 #   - list the supported providers and their active API URL (-ai_providers);
-#   - persist the selection in the user configuration (-ai_save).
+#   - persist the selection in the user configuration (-ai_save);
+#   - generate a coupled .dsp model from a prompt (-ai_create), with
+#     structure-only generation (-ai_structure_only) and optional simulation
+#     of the generated model (-ai_test).
 #
 # Examples:
 #   python devsimpy-nogui.py -ai_providers
@@ -33,6 +36,11 @@
 #       -ai_api_url http://localhost:1234/v1 -ai_models
 #   python devsimpy-nogui.py -ai_provider ChatGPT -ai_api_key <key> \
 #       -ai_model gpt-4.1-nano -ai_save
+#   python devsimpy-nogui.py traffic.dsp -ai_create "a traffic light system"
+#   python devsimpy-nogui.py traffic.dsp -ai_create "a traffic light system" \
+#       -ai_structure_only
+#   python devsimpy-nogui.py traffic.dsp -ai_create "a traffic light system" \
+#       -ai_test 10 -kernel PyDEVS -name ai_run -with_progress
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
 """
 
@@ -44,6 +52,8 @@ import sys
 import builtins
 import json
 import subprocess
+import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -108,13 +118,37 @@ def simulate(devs, duration, simu_name, is_remote, with_progress=True):
 		raise Exception(_("No model to simulate"))  # noqa: TRY002
 
 	### launch simulation
-	makeSimulation(
+	return makeSimulation(
 		master=devs,
 		T=duration,
 		simu_name=simu_name,
 		is_remote=is_remote,
 		with_progress=with_progress,
 	)
+
+
+def configure_kernel(kernel, real_time=False):
+	"""Apply the simulation kernel selected on the command line."""
+	if not kernel:
+		return
+
+	if "PyPDEVS" in kernel:
+		builtins.DEFAULT_DEVS_DIRNAME = "PyPDEVS_221"
+		builtins.DEFAULT_SIM_STRATEGY = "parallel"
+
+		### Real time only for PyPDEVS...
+		builtins.REAL_TIME = real_time
+	elif "PyDEVS" in kernel:
+		builtins.DEFAULT_DEVS_DIRNAME = "PyDEVS"
+		builtins.DEFAULT_SIM_STRATEGY = "bag-based"
+	elif "BrokerDEVS" in kernel:
+		builtins.DEFAULT_DEVS_DIRNAME = "BrokerDEVS"
+		builtins.DEFAULT_SIM_STRATEGY = "ms4Me"
+	else:
+		sys.stdout.write(
+			_("ERROR: Invalid kernel name (must be PyDEVS, PyPDEVS or BrokerDEVS)!\n")
+		)
+		sys.exit(1)
 
 
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
@@ -760,6 +794,442 @@ def handle_ai_arguments(args):
 	sys.stdout.write(json.dumps(output, indent=2) + "\n")
 
 
+def _redact_text(value, secrets):
+	"""Return ``value`` as text with every configured secret removed."""
+	text = str(value)
+
+	for secret in secrets or []:
+		secret = str(secret or "")
+
+		if secret:
+			text = text.replace(secret, "***")
+
+	return text
+
+
+class AITrace:
+	"""Append a timestamped, secret-free trace to ``log.md``."""
+
+	def __init__(self, log_path, secrets=None):
+		self.log_path = log_path
+		self.secrets = [secret for secret in (secrets or []) if secret]
+
+	def redact(self, value):
+		return _redact_text(value, self.secrets)
+
+	def start(self, title):
+		self._write_line(title, mode="w")
+
+	def write(self, message):
+		self._write_line(message, mode="a")
+
+	def _write_line(self, message, mode):
+		timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+		text = self.redact(message)
+		with open(self.log_path, mode, encoding="utf-8") as stream:
+			stream.write(f"[{timestamp}] {text}\n")
+
+
+def resolve_ai_output_path(output_file):
+	"""Return ``(run_directory, dsp_path)`` for an AI generated model.
+
+	A bare ``traffic.dsp`` is written to ``ai_generated/traffic/traffic.dsp``.
+	An explicit path such as ``custom/path/traffic.dsp`` keeps its directory.
+	"""
+	normalized = os.path.normpath(str(output_file))
+	directory, basename = os.path.split(normalized)
+
+	if not directory:
+		stem = os.path.splitext(basename)[0]
+		directory = os.path.join("ai_generated", stem)
+
+	return directory, os.path.join(directory, basename)
+
+
+def _ai_submodel_list(structure):
+	"""Return the mutable list of submodels of a raw coupled structure."""
+	raw_submodels = (
+		structure.get("submodels")
+		or structure.get("models")
+		or structure.get("components")
+		or []
+	)
+
+	return raw_submodels if isinstance(raw_submodels, list) else []
+
+
+def disable_ai_submodel_generation(structure, trace=None):
+	"""Turn generated or copied submodels into empty stubs.
+
+	Used by ``-ai_structure_only``: no atomic code is requested from the AI.
+	"""
+	from CoupledStructure import GENERATE_ALIASES
+
+	for position, submodel in enumerate(_ai_submodel_list(structure)):
+		if not isinstance(submodel, dict):
+			continue
+
+		mode = str(
+			submodel.get("generate", "existing") or "existing"
+		).strip().lower()
+		mode = GENERATE_ALIASES.get(mode, mode)
+
+		if mode not in ("behavior", "copy"):
+			continue
+
+		label = str(submodel.get("label") or f"Model{position + 1}").strip()
+		submodel["generate"] = "stub"
+		submodel["code"] = ""
+
+		if trace is not None:
+			trace.write(
+				f"Structure only: '{label}' is created as an empty atomic model."
+			)
+
+	return structure
+
+
+def generate_ai_submodel_codes(structure, coupled_name, adapter, catalog, trace=None):
+	"""Generate the atomic code requested by the coupled structure.
+
+	Submodels whose code generation fails are replaced by empty stubs so a
+	single malformed answer does not abort the whole coupled model.
+	"""
+	from CoupledStructure import GENERATE_ALIASES, generate_submodel_code
+
+	for position, submodel in enumerate(_ai_submodel_list(structure)):
+		if not isinstance(submodel, dict):
+			continue
+
+		mode = str(
+			submodel.get("generate", "existing") or "existing"
+		).strip().lower()
+		mode = GENERATE_ALIASES.get(mode, mode)
+
+		if mode not in ("behavior", "copy"):
+			continue
+
+		if str(submodel.get("code") or "").strip():
+			continue
+
+		label = str(submodel.get("label") or f"Model{position + 1}").strip()
+		behavior = str(
+			submodel.get("behavior")
+			or submodel.get("behaviour")
+			or submodel.get("specification")
+			or submodel.get("description")
+			or ""
+		).strip()
+
+		if not behavior:
+			continue
+
+		if trace is not None:
+			trace.write(f"Generating atomic model '{label}'...")
+
+		try:
+			code = generate_submodel_code(
+				submodel,
+				coupled_name,
+				adapter,
+				catalog=catalog,
+			)
+		except Exception as error:
+			submodel["generate"] = "stub"
+			submodel["code"] = ""
+
+			if trace is not None:
+				trace.write(
+					f"Atomic model '{label}' could not be generated: {error}. "
+					"An empty atomic model is used instead."
+				)
+
+			continue
+
+		if not str(code or "").strip():
+			submodel["generate"] = "stub"
+			submodel["code"] = ""
+
+			if trace is not None:
+				trace.write(
+					f"Atomic model '{label}' returned no code; an empty atomic "
+					"model is used instead."
+				)
+
+			continue
+
+		submodel["code"] = code
+
+		if trace is not None:
+			trace.write(f"Atomic model '{label}' generated.")
+
+	return structure
+
+
+def parse_ai_test_duration(simulation_time):
+	"""Return the duration used by ``-ai_test`` (default: 10)."""
+	text = str(simulation_time or "").strip()
+
+	if not text:
+		text = "10"
+
+	if text in ("ntl", "inf"):
+		return float("inf")
+
+	try:
+		return int(text)
+	except ValueError as error:
+		raise ValueError(
+			_("Invalid simulation time: {value}").format(value=simulation_time)
+		) from error
+
+
+def apply_ai_generation_settings(args):
+	"""Apply the AI CLI options and return the resolved provider settings."""
+	load_ai_settings()
+
+	if args.ai_provider is not None:
+		select_ai_provider(args.ai_provider)
+
+	if args.ai_api_key is not None:
+		set_ai_api_key(args.ai_api_key)
+
+	if args.ai_model is not None:
+		set_ai_model(args.ai_model)
+
+	if args.ai_api_url is not None:
+		set_ai_api_url(args.ai_api_url)
+
+	if args.ai_save:
+		save_ai_settings()
+
+	provider = resolve_ai_provider()
+	model = current_ai_model(provider)
+	api_url = get_ai_api_url(provider)
+	stored_key = str(_ai_params().get("CHATGPT_API_KEY", "") or "").strip()
+	api_key = stored_key if provider == "ChatGPT" else ""
+
+	return provider, model, api_url, api_key, stored_key
+
+
+def run_ai_generation(args):
+	"""Generate a coupled ``.dsp`` model and optionally simulate it."""
+	prompt = str(args.ai_create or "").strip()
+	run_dir, output_path = resolve_ai_output_path(args.filename)
+
+	try:
+		provider, model, api_url, api_key, stored_key = (
+			apply_ai_generation_settings(args)
+		)
+	except Exception as error:
+		secrets = [
+			str(_ai_params().get("CHATGPT_API_KEY", "") or "").strip(),
+			str(args.ai_api_key or "").strip(),
+		]
+		detail = _redact_text(f"{error}", secrets)
+
+		try:
+			os.makedirs(run_dir, exist_ok=True)
+			trace = AITrace(os.path.join(run_dir, "log.md"), secrets=secrets)
+			trace.start("AI coupled model generation")
+			trace.write(f"AI configuration failed: {detail}")
+		except OSError:
+			pass
+
+		sys.stderr.write(_("ERROR: {error}\n").format(error=detail))
+		return 1
+
+	secrets = [stored_key]
+	model_name = os.path.splitext(os.path.basename(output_path))[0]
+
+	duration = None
+
+	if args.ai_test:
+		try:
+			duration = parse_ai_test_duration(args.simulation_time)
+		except ValueError as error:
+			sys.stderr.write(_("ERROR: {error}\n").format(error=error))
+			return 1
+
+	sys.stdout.write(f"AI provider: {provider}\n")
+	sys.stdout.write(f"AI model: {model}\n")
+	sys.stdout.flush()
+
+	try:
+		os.makedirs(run_dir, exist_ok=True)
+	except OSError as error:
+		sys.stderr.write(_("ERROR: {error}\n").format(error=error))
+		return 1
+
+	trace = AITrace(os.path.join(run_dir, "log.md"), secrets=secrets)
+
+	try:
+		trace.start("AI coupled model generation")
+		trace.write(f"AI provider: {provider}")
+		trace.write(f"AI model: {model}")
+		trace.write(f"Prompt: {prompt}")
+		trace.write(f"Output file: {output_path}")
+		trace.write(
+			"Mode: structure only"
+			if args.ai_structure_only
+			else "Mode: full generation"
+		)
+	except OSError as error:
+		sys.stderr.write(_("ERROR: {error}\n").format(error=error))
+		return 1
+
+	try:
+		from AIHeadlessAdapter import HeadlessDevsAdapter
+
+		adapter = HeadlessDevsAdapter(
+			provider,
+			model_name=model,
+			api_url=api_url,
+			api_key=api_key,
+		)
+	except Exception as error:
+		detail = _redact_text(f"{error}", secrets)
+		trace.write(f"AI adapter initialization failed: {detail}")
+		sys.stderr.write(_("ERROR: {error}\n").format(error=detail))
+		return 1
+
+	### Preflight runs before generation: an unreachable or misconfigured
+	### provider must never leave a generated .dsp behind.
+	try:
+		adapter.ensure_ready()
+	except Exception as error:
+		detail = _redact_text(f"{error}", secrets)
+		trace.write(f"AI preflight failed: {detail}")
+		sys.stderr.write(
+			_("ERROR: AI preflight failed: {error}\n").format(error=detail)
+		)
+		return 1
+
+	trace.write("AI preflight: OK")
+
+	try:
+		from CoupledStructure import (
+			build_model_catalog,
+			normalize_coupled_structure,
+			parse_json_object,
+			write_coupled_model,
+		)
+
+		catalog = build_model_catalog()
+		trace.write(f"Model catalog: {len(catalog)} model(s)")
+		trace.write("Generating coupled model structure...")
+		raw_structure = adapter.generate_coupled_model_json(
+			prompt,
+			catalog=catalog,
+			model_name=model_name,
+			generate_atomic_code=not args.ai_structure_only,
+		)
+		trace.write("Coupled model structure received.")
+		structure = parse_json_object(raw_structure)
+
+		if args.ai_structure_only:
+			structure = disable_ai_submodel_generation(structure, trace)
+		else:
+			structure = generate_ai_submodel_codes(
+				structure,
+				model_name,
+				adapter,
+				catalog,
+				trace=trace,
+			)
+
+		trace.write("Validating coupled model structure...")
+		structure = normalize_coupled_structure(
+			structure,
+			catalog=catalog,
+			name=model_name,
+		)
+		trace.write(
+			"Structure validated: "
+			f"{len(structure.get('submodels') or [])} submodel(s), "
+			f"{len(structure.get('connections') or [])} connection(s)."
+		)
+		trace.write("Writing coupled model files...")
+		generated = write_coupled_model(
+			structure,
+			output_path,
+			model_name=model_name,
+			verify=True,
+		)
+		trace.write(f"Generated model: {output_path}")
+		trace.write(f"Coupled archive: {generated['cmd']}")
+
+		for submodel in structure.get("submodels") or []:
+			archive = submodel.get("archive")
+
+			if archive:
+				trace.write(
+					f"Submodel '{submodel.get('label')}': {archive}"
+				)
+
+	except Exception as error:
+		detail = f"{type(error).__name__}: {error}"
+		trace.write(f"Generation failed: {detail}")
+		trace.write(traceback.format_exc())
+		sys.stderr.write(
+			_("ERROR: AI model generation failed: {error}\n").format(
+				error=trace.redact(detail)
+			)
+		)
+		return 1
+
+	sys.stdout.write(
+		_("Generated model: {path}\n").format(path=output_path)
+	)
+	sys.stdout.flush()
+
+	if args.ai_test:
+		trace.write(
+			f"Test simulation started: time={duration}, kernel={args.kernel}, "
+			f"name={args.name}"
+		)
+
+		try:
+			yaml_handler = YAMLHandler(output_path)
+
+			if not getattr(yaml_handler, "filename_is_valid", False):
+				raise RuntimeError(
+					_("Generated model '{path}' is invalid.").format(
+						path=output_path
+					)
+				)
+
+			devs_model = yaml_handler.getDevsInstance()
+
+			if not devs_model:
+				raise RuntimeError(_("No model to simulate!"))
+
+			simulation_result = simulate(
+				devs_model,
+				duration,
+				args.name,
+				args.remote,
+				args.with_progress,
+			)
+
+			if simulation_result is False:
+				raise RuntimeError(_("The simulation reported a failure."))
+		except Exception as error:
+			detail = f"{type(error).__name__}: {error}"
+			trace.write(f"Test simulation failed: {detail}")
+			trace.write(traceback.format_exc())
+			sys.stderr.write(
+				_("ERROR: Test simulation failed: {error}\n").format(
+					error=trace.redact(detail)
+				)
+			)
+			return 1
+
+		trace.write("Test simulation completed.")
+
+	return 0
+
+
 # -------------------------------------------------------------------
 if __name__ == "__main__":
 	import argparse
@@ -782,6 +1252,8 @@ if __name__ == "__main__":
 			"  block parameters    filename -blockargs LABEL [-updateblockargs DICT]\n"
 			"  memory diagnostic   filename -tracemalloc\n"
 			"  AI management       -ai_provider ... (no model file required)\n"
+			"  AI generation       OUTPUT.dsp -ai_create PROMPT\n"
+			"                      [-ai_structure_only] [-ai_test [SIMULATION_TIME]]\n"
 			"\n"
 			"The model file can be a .dsp or a YAML file. The simulation time is\n"
 			"expressed in time units; use 'inf' or 'ntl' for no time limit."
@@ -821,9 +1293,16 @@ if __name__ == "__main__":
 			"  python devsimpy-nogui.py -ai_provider ChatGPT -ai_api_key <key> "
 			"-ai_model gpt-4.1-nano -ai_save\n"
 			"\n"
+			"AI generation examples (OUTPUT.dsp is created or overwritten):\n"
+			"  python devsimpy-nogui.py traffic.dsp -ai_create 'a traffic light system'\n"
+			"  python devsimpy-nogui.py traffic.dsp -ai_create 'a traffic light system' "
+			"-ai_structure_only\n"
+			"  python devsimpy-nogui.py traffic.dsp -ai_create 'a traffic light system' "
+			"-ai_test 10 -with_progress\n"
+			"\n"
 			"Notes:\n"
-			"  - The AI options are handled before the model file and exit after\n"
-			"    printing their result as JSON.\n"
+			"  - The AI management options are handled before the model file and exit\n"
+			"    after printing their result as JSON.\n"
 			"  - JSON results are written on stdout; errors are written on stderr and\n"
 			"    exit with code 1.\n"
 			"  - -docker and -sim_kernel only apply together with -zip, and\n"
@@ -975,8 +1454,87 @@ if __name__ == "__main__":
 		help=_("Save the AI selection in the user configuration (.devsimpy)"),
 		action="store_true",
 	)
+	ai.add_argument(
+		"-ai_create",
+		"--ai-create",
+		help=_("Generate a coupled .dsp model from the PROMPT (requires OUTPUT.dsp)"),
+		type=str,
+		default=None,
+		metavar="PROMPT",
+	)
+	ai.add_argument(
+		"-ai_structure_only",
+		"--ai-structure-only",
+		help=_("With -ai_create: skip atomic code generation and create stubs"),
+		action="store_true",
+	)
+	ai.add_argument(
+		"-ai_test",
+		"--ai-test",
+		help=_(
+			"With -ai_create: simulate the generated model after generation "
+			"(simulation time defaults to 10)"
+		),
+		action="store_true",
+	)
 
 	args = parser.parse_args()
+
+	### AI coupled model generation
+	ai_create_mode = (
+		args.ai_create is not None
+		or args.ai_structure_only
+		or args.ai_test
+	)
+
+	if ai_create_mode:
+		if args.ai_create is None:
+			sys.stderr.write(
+				_(
+					"ERROR: -ai_structure_only and -ai_test require -ai_create.\n"
+				)
+			)
+			sys.exit(1)
+
+		if not args.filename:
+			parser.error(_("the following arguments are required: filename"))
+
+		if not str(args.ai_create).strip():
+			sys.stderr.write(
+				_("ERROR: -ai_create requires a non-empty prompt.\n")
+			)
+			sys.exit(1)
+
+		if not str(args.filename).lower().endswith(".dsp"):
+			sys.stderr.write(
+				_("ERROR: the output file must end with .dsp!\n")
+			)
+			sys.exit(1)
+
+		if args.ai_structure_only and args.ai_test:
+			sys.stderr.write(
+				_("ERROR: -ai_test cannot be used with -ai_structure_only.\n")
+			)
+			sys.exit(1)
+
+		if args.ai_providers or args.ai_models:
+			sys.stderr.write(
+				_(
+					"ERROR: -ai_providers and -ai_models cannot be combined "
+					"with -ai_create.\n"
+				)
+			)
+			sys.exit(1)
+
+		if args.ai_test:
+			try:
+				parse_ai_test_duration(args.simulation_time)
+			except ValueError as error:
+				sys.stderr.write(_("ERROR: {error}\n").format(error=error))
+				sys.exit(1)
+
+		configure_kernel(args.kernel, args.rt)
+		sys.exit(run_ai_generation(args))
 
 	### AI management is handled before any model file is required
 	ai_action = any(
@@ -1003,24 +1561,7 @@ if __name__ == "__main__":
 	if not args.filename:
 		parser.error(_("the following arguments are required: filename"))
 
-	if args.kernel:
-		if "PyPDEVS" in args.kernel:
-			builtins.DEFAULT_DEVS_DIRNAME = "PyPDEVS_221"
-			builtins.DEFAULT_SIM_STRATEGY = "parallel"
-
-			### Real time only for PyPDEVS...
-			builtins.REAL_TIME = args.rt
-		elif "PyDEVS" in args.kernel:
-			builtins.DEFAULT_DEVS_DIRNAME = "PyDEVS"
-			builtins.DEFAULT_SIM_STRATEGY = "bag-based"
-		elif "BrokerDEVS" in args.kernel:
-			builtins.DEFAULT_DEVS_DIRNAME = "BrokerDEVS"
-			builtins.DEFAULT_SIM_STRATEGY = "ms4Me"
-		else:
-			sys.stdout.write(
-				_("ERROR: Invalid kernel name (must be PyDEVS, PyPDEVS or BrokerDEVS)!\n")
-			)
-			sys.exit(1)
+	configure_kernel(args.kernel, args.rt)
 
 	filename = args.filename
 
