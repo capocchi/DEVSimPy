@@ -414,9 +414,10 @@ class CoupledDEVS(BaseDEVS):
 	def select(self, immList):
 		""" DEVS select function
 		"""
-		#for model in self.PRIORITY_LIST:
-		for model in self.componentSet:
-			if model in immList:
+		priority_list = getattr(self, "PRIORITY_LIST", None) or self.componentSet
+		immSet = set(immList)
+		for model in priority_list:
+			if model in immSet:
 				return model
 
 		# si self.PRIORITY_LIST est vide on bascule sur une simulation sans priorité

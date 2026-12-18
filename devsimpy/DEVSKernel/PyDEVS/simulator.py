@@ -19,8 +19,9 @@
 
 from itertools import *
 
-import array
+from functools import cache
 import builtins
+import heapq
 
 from .DEVS import CoupledDEVS
 from PluginManager import PluginManager
@@ -46,32 +47,222 @@ def Error(message ='', esc=1):
 	stderr.write("ERROR: %s\n" % message)
 	if esc: exit(1)
 
-def resolve_transition(model, kind):
-    """Prefer decorated transition, else keep legacy method name."""
-    for name in dir(model.__class__):
-        method = getattr(model, name, None)
+@cache
+def _resolve_transition_name(cls, kind):
+    """Resolve the transition method name once per model class and kind."""
+    for name in dir(cls):
+        method = getattr(cls, name, None)
         if callable(method) and getattr(method, "__devs_transition__", None) == kind:
-            return method
+            return name
 
     if kind == "internal":
-        return getattr(model, "intTransition")
+        return "intTransition"
     if kind == "external":
-        return getattr(model, "extTransition")
+        return "extTransition"
     raise ValueError(f"Unknown transition kind: {kind}")
+
+
+def resolve_transition(model, kind):
+    """Prefer decorated transition, else keep legacy method name."""
+    return getattr(model, _resolve_transition_name(model.__class__, kind))
+
+
+@cache
+def _resolve_handler_name(cls, kind):
+    """Resolve the handler method name once per model class and kind."""
+    for name in dir(cls):
+        method = getattr(cls, name, None)
+        if callable(method) and getattr(method, "__devs_handler__", None) == kind:
+            return name
+
+    if kind == "output":
+        return "outputFnc"
+    if kind == "time_advance":
+        return "timeAdvance"
+    raise ValueError(f"Unknown handler kind: {kind}")
 
 
 def resolve_handler(model, kind):
     """Prefer decorated handler, else keep legacy method name."""
-    for name in dir(model.__class__):
-        method = getattr(model, name, None)
-        if callable(method) and getattr(method, "__devs_handler__", None) == kind:
-            return method
+    return getattr(model, _resolve_handler_name(model.__class__, kind))
 
-    if kind == "output":
-        return getattr(model, "outputFnc")
-    if kind == "time_advance":
-        return getattr(model, "timeAdvance")
-    raise ValueError(f"Unknown handler kind: {kind}")
+
+def _clear_imminent(cDEVS):
+    """Clear the imminent-children bag of a coupled model."""
+    cDEVS.immChildren.clear()
+    cDEVS._pydevs_imm_set.clear()
+    cDEVS._pydevs_imm_pos.clear()
+    cDEVS._pydevs_bag_heap.clear()
+
+
+def _add_imminent(cDEVS, child):
+    """Add a child to the imminent-children bag."""
+    imm_set = cDEVS._pydevs_imm_set
+    if child in imm_set:
+        return
+    imm_set.add(child)
+    cDEVS._pydevs_imm_pos[child] = len(cDEVS.immChildren)
+    cDEVS.immChildren.append(child)
+    heapq.heappush(cDEVS._pydevs_bag_heap, (cDEVS._pydevs_index[child], child))
+
+
+def _remove_imminent(cDEVS, child):
+    """Remove a child from the imminent-children bag in O(1)."""
+    imm_set = cDEVS._pydevs_imm_set
+    if child not in imm_set:
+        return
+    imm_set.remove(child)
+    pos = cDEVS._pydevs_imm_pos.pop(child)
+    imm_child = cDEVS.immChildren.pop()
+    if pos < len(cDEVS.immChildren):
+        cDEVS.immChildren[pos] = imm_child
+        cDEVS._pydevs_imm_pos[imm_child] = pos
+
+
+def _build_scheduler(cDEVS):
+    """Build the incremental event scheduler for *cDEVS*."""
+    cDEVS._pydevs_ready = False
+    heap = []
+    versions = {}
+    times = {}
+    index = {}
+
+    for i, child in enumerate(cDEVS.componentSet):
+        ta = child.myTimeAdvance
+        versions[child] = 1
+        times[child] = ta
+        index[child] = i
+        heap.append((ta, i, child, 1))
+
+    heapq.heapify(heap)
+    cDEVS._pydevs_heap = heap
+    cDEVS._pydevs_versions = versions
+    cDEVS._pydevs_times = times
+    cDEVS._pydevs_index = index
+    cDEVS._pydevs_min = INFINITY
+    cDEVS._pydevs_imm_set = set()
+    cDEVS._pydevs_imm_pos = {}
+    cDEVS._pydevs_bag_heap = []
+    cDEVS.immChildren = []
+    _refresh_imminent(cDEVS)
+    cDEVS.myTimeAdvance = cDEVS._pydevs_min
+    cDEVS._pydevs_ready = True
+
+
+def _refresh_imminent(cDEVS):
+    """Find the next event time from the heap and rebuild the imminent bag."""
+    heap = cDEVS._pydevs_heap
+    versions = cDEVS._pydevs_versions
+    times = cDEVS._pydevs_times
+
+    while heap:
+        ta, _i, child, version = heap[0]
+        if versions.get(child) == version and times.get(child) == ta:
+            break
+        heapq.heappop(heap)
+
+    _clear_imminent(cDEVS)
+    if not heap:
+        cDEVS._pydevs_min = INFINITY
+        return
+
+    min_ta = heap[0][0]
+    cDEVS._pydevs_min = min_ta
+    kept = []
+    while heap and heap[0][0] == min_ta:
+        entry = heapq.heappop(heap)
+        ta, _i, child, version = entry
+        if versions.get(child) == version and times.get(child) == ta:
+            _add_imminent(cDEVS, child)
+            kept.append(entry)
+    for entry in kept:
+        heapq.heappush(heap, entry)
+
+
+def _update_scheduler_child(cDEVS, child):
+    """Update the scheduler after a direct child changed its time advance."""
+    times = cDEVS._pydevs_times
+    if child not in times:
+        return
+    new_ta = child.myTimeAdvance
+    if times[child] == new_ta:
+        return
+
+    times[child] = new_ta
+    versions = cDEVS._pydevs_versions
+    version = versions.get(child, 0) + 1
+    versions[child] = version
+    heapq.heappush(
+        cDEVS._pydevs_heap,
+        (new_ta, cDEVS._pydevs_index[child], child, version),
+    )
+
+    min_ta = cDEVS._pydevs_min
+    if new_ta < min_ta:
+        cDEVS._pydevs_min = new_ta
+        _clear_imminent(cDEVS)
+        _add_imminent(cDEVS, child)
+    elif new_ta == min_ta:
+        _add_imminent(cDEVS, child)
+    else:
+        _remove_imminent(cDEVS, child)
+        if not cDEVS._pydevs_imm_set:
+            _refresh_imminent(cDEVS)
+
+
+def _ensure_scheduler(cDEVS):
+    """Build the scheduler lazily after snapshot restoration or re-init."""
+    if (
+        not getattr(cDEVS, "_pydevs_ready", False)
+        or len(cDEVS._pydevs_index) != len(cDEVS.componentSet)
+    ):
+        _build_scheduler(cDEVS)
+
+
+def _finalize_scheduler(cDEVS):
+    """Finalize the next event time and imminent bag after a transition."""
+    if not cDEVS._pydevs_imm_set:
+        _refresh_imminent(cDEVS)
+    cDEVS.myTimeAdvance = cDEVS._pydevs_min
+
+
+def _notify_parent(model):
+    """Notify the parent coupled solver that *model* changed schedule."""
+    parent = getattr(model, "parent", None)
+    if parent is not None and getattr(parent, "_pydevs_ready", False):
+        _update_scheduler_child(parent, model)
+
+
+def _select_active_child(cDEVS):
+    """Select the active child using the incremental imminent bag."""
+    imm_set = cDEVS._pydevs_imm_set
+    if not imm_set:
+        return cDEVS.select(cDEVS.immChildren)
+
+    model_dict = getattr(cDEVS, "__dict__", None)
+    is_default_select = (
+        getattr(type(cDEVS), "select", None) is CoupledDEVS.select
+        and (model_dict is None or "select" not in model_dict)
+    )
+    if not is_default_select:
+        ordered = [child for child in cDEVS.componentSet if child in imm_set]
+        cDEVS.immChildren = ordered
+        cDEVS._pydevs_imm_pos = {child: i for i, child in enumerate(ordered)}
+        return cDEVS.select(ordered)
+
+    priority_list = getattr(cDEVS, "PRIORITY_LIST", None)
+    if priority_list:
+        for child in priority_list:
+            if child in imm_set:
+                return child
+
+    bag_heap = cDEVS._pydevs_bag_heap
+    while bag_heap:
+        _index, child = bag_heap[0]
+        if child in imm_set:
+            return child
+        heapq.heappop(bag_heap)
+    return next(iter(imm_set))
 
 ###############################################################################
 # SIMULATOR CLASSES
@@ -143,6 +334,7 @@ class AtomicSolver:
 			aDEVS.timeNext = aDEVS.timeLast + aDEVS.myTimeAdvance
 			if aDEVS.myTimeAdvance != INFINITY: aDEVS.myTimeAdvance += t
 			aDEVS.elapsed = 0
+			_notify_parent(aDEVS)
 
 			# The SIM_VERBOSE event occurs
 			sim_log("SIM_VERBOSE", model=aDEVS, msg=0)
@@ -172,6 +364,7 @@ class AtomicSolver:
 			aDEVS.timeNext = aDEVS.timeLast + aDEVS.myTimeAdvance
 			if aDEVS.myTimeAdvance != INFINITY: aDEVS.myTimeAdvance += t
 			aDEVS.elapsed = 0
+			_notify_parent(aDEVS)
 
 			# The SIM_VERBOSE event occurs
 			PluginManager.trigger_event("SIM_VERBOSE", model=aDEVS, msg=1)
@@ -183,6 +376,7 @@ class AtomicSolver:
 			aDEVS.myTimeAdvance = ta_fn()
 			aDEVS.timeNext = aDEVS.timeLast + aDEVS.myTimeAdvance
 			if aDEVS.myTimeAdvance != INFINITY: aDEVS.myTimeAdvance += t
+			_notify_parent(aDEVS)
 
 		else:
 			Error("Unrecognized message", 1)
@@ -254,9 +448,10 @@ class CoupledSolver(Sender):
 			# Build the list {\tt immChildren} of {\sl imminent children\/} based
 			# on the sorted event-list, and select the active-child {\tt dStar}.
 			# The coupled-DEVS {\tt select} function is used to decide the active-child.
+			_ensure_scheduler(cDEVS)
 
 			try:
-				dStar = cDEVS.select(cDEVS.immChildren)
+				dStar = _select_active_child(cDEVS)
 			# si pas d'imminentChildren il faut stoper la simulation
 			except IndexError:
 				raise IndexError
@@ -266,18 +461,8 @@ class CoupledSolver(Sender):
 			# sub-DEVS output dictionnary $y$ is returned and stored in {\tt Y}:
 
 			self.send(send(dStar, msg), cDEVS, t)
-			
-			min_ta = cDEVS.myTimeAdvance
-			imm = []
-			for c in cDEVS.componentSet:
-				ta = c.myTimeAdvance
-				if ta < min_ta:
-					min_ta = ta
-					imm = [c]
-				elif ta == min_ta:
-					imm.append(c)
-			cDEVS.myTimeAdvance = min_ta
-			cDEVS.immChildren = imm
+			_finalize_scheduler(cDEVS)
+			_notify_parent(cDEVS)
 
 			return cDEVS.myOutput
 
@@ -287,6 +472,7 @@ class CoupledSolver(Sender):
 			if not(cDEVS.timeLast <= t <= cDEVS.myTimeAdvance):
 				Error("Bad synchronization...4", 1)
 
+			_ensure_scheduler(cDEVS)
 			cDEVS.myInput = msg[0]
 
 			# Send $(x,\,t)$ messages to those sub-DEVS influenced by the coupled-
@@ -295,15 +481,8 @@ class CoupledSolver(Sender):
 			# parallel.
 
 			self.send(cDEVS.myInput, cDEVS, t)
-
-			for t in array.array('d', [d.myTimeAdvance for d in cDEVS.componentSet]):
-				if cDEVS.myTimeAdvance > t:
-					cDEVS.myTimeAdvance = t
-
-			# Get all components which tied for the smallest time advance and append
-			# each to the coupled DEVS' immChildren list
-
-			cDEVS.immChildren = [d for d in cDEVS.componentSet if cDEVS.myTimeAdvance == d.myTimeAdvance]
+			_finalize_scheduler(cDEVS)
+			_notify_parent(cDEVS)
 
 		# $(i,\,t)$cDEVS.myOutput message --- sets origin of time at {\tt t}:
 		elif msg[0] == 0:
@@ -314,15 +493,14 @@ class CoupledSolver(Sender):
 			# defined as bigger than any number in Python (stands for $+\infty$).
 			cDEVS.timeLast = 0
 			cDEVS.myTimeAdvance = INFINITY
+			cDEVS._pydevs_ready = False
 
 			for d in cDEVS.componentSet:
 				send(d, msg)
-				cDEVS.myTimeAdvance = min(cDEVS.myTimeAdvance, d.myTimeAdvance)
 				cDEVS.timeLast = max(cDEVS.timeLast, d.timeLast)
 
-			# Get all the components which have tied for the smallest time advance
-			# and put them into the coupled DEVS' immChildren list
-			cDEVS.immChildren = [d for d in cDEVS.componentSet if cDEVS.myTimeAdvance == d.myTimeAdvance]
+			_build_scheduler(cDEVS)
+			_notify_parent(cDEVS)
 
 		else:
 			Error("Unrecognized message", 1)
