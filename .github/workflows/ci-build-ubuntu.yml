@@ -57,17 +57,56 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y \
           xvfb \
+          x11-utils \
           libgtk-3-0 \
           libwebkit2gtk-4.1-0
 
     ### Test of DEVSimPy (open, start simulation during 10 time step and close)
+    ### A single long-lived Xvfb is started per step instead of using
+    ### `xvfb-run -a` in a loop: creating/tearing down an X server for every
+    ### test is racy (GTK can initialize without a usable screen and crash
+    ### with SIGSEGV / exit code 139).
     - name: Test DEVSimPy
-      run: | 
-        xvfb-run -a python devsimpy/devsimpy.py examples/model0/model0.dsp 10 autostart autoclose
+      env:
+        NO_AT_BRIDGE: "1" # avoid flaky AT-SPI accessibility bus
+      run: |
+        Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp -ac > /tmp/xvfb.log 2>&1 &
+        XVFB_PID=$!
+        trap 'kill $XVFB_PID 2>/dev/null || true' EXIT
+
+        # Wait until the X server actually accepts connections.
+        for _ in $(seq 1 50); do
+          xdpyinfo -display :99 > /dev/null 2>&1 && break
+          sleep 0.2
+        done
+        if ! xdpyinfo -display :99 > /dev/null 2>&1; then
+          cat /tmp/xvfb.log
+          exit 1
+        fi
+        export DISPLAY=:99
+
+        timeout --kill-after=10 180 python devsimpy/devsimpy.py examples/model0/model0.dsp 10 autostart autoclose
 
     ### Test of diag and sub frame
     - name: Test DEVSimPy Frame and Dialog
+      env:
+        NO_AT_BRIDGE: "1" # avoid flaky AT-SPI accessibility bus
       run: |
+        Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp -ac > /tmp/xvfb.log 2>&1 &
+        XVFB_PID=$!
+        trap 'kill $XVFB_PID 2>/dev/null || true' EXIT
+
+        # Wait until the X server actually accepts connections.
+        for _ in $(seq 1 50); do
+          xdpyinfo -display :99 > /dev/null 2>&1 && break
+          sleep 0.2
+        done
+        if ! xdpyinfo -display :99 > /dev/null 2>&1; then
+          cat /tmp/xvfb.log
+          exit 1
+        fi
+        export DISPLAY=:99
+
         cd tests
 
         FILES=(
@@ -96,9 +135,25 @@ jobs:
           test_theme.py
         )
 
+        failed=0
         for file in "${FILES[@]}"; do
-          xvfb-run -a python "$file" --autoclose
+          echo "::group::$file"
+          status=0
+          timeout --kill-after=10 180 python "$file" --autoclose || status=$?
+          # wxGTK occasionally segfaults at startup (exit code 139/134).
+          # Retry once on a fatal signal, but never hide a normal failure.
+          if [ "$status" -ge 128 ]; then
+            echo "::warning::$file crashed (exit code $status), retrying once"
+            status=0
+            timeout --kill-after=10 180 python "$file" --autoclose || status=$?
+          fi
+          if [ "$status" -ne 0 ]; then
+            echo "::error::$file failed with exit code $status"
+            failed=1
+          fi
+          echo "::endgroup::"
         done
+        exit $failed
 
     ### Upload test results
     - name: Upload Artifact
