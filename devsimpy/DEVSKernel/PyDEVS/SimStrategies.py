@@ -67,7 +67,7 @@ def getFlatPriorityList(model, flat_priority_list: list = None) -> list:
 def HasActiveChild(L:list)->bool:
 	""" Return true if a children of master is active.
 	"""
-	return L and True in [a.timeNext != INFINITY for a in L]
+	return any(a.timeNext != builtins.INFINITY for a in L)
 
 def terminate_never(model, clock):
 	return False
@@ -180,7 +180,9 @@ class BagBasedPyDEVSSimStrategy(SimStrategy):
 		old_cpu_time = 0
 
 		### stoping condition depend on the ntl (no time limit for the simulation)
-		condition = lambda clock: HasActiveChild(getFlatImmChildrenList(master, [])) if self._simulator.ntl else clock <= T
+		use_ntl = self._simulator.ntl
+		infinity = builtins.INFINITY
+		condition = lambda clock: master.myTimeAdvance != infinity if use_ntl else clock <= T
 
 		# Main loop repeatedly sends $(*,\,t)$ messages to the model's root DEVS.
 		while condition(clock) and self._simulator.end_flag == False:
