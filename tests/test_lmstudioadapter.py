@@ -230,6 +230,123 @@ def test_generate_model_code_repairs_malformed_chunks():
 	print("OK test_generate_model_code_repairs_malformed_chunks")
 
 
+def test_generate_model_code_handles_full_class_answers():
+	"""A model answering every function with the complete class stays valid."""
+	adapter = make_adapter(FakeClient())
+	model_json = json.loads(sample_payload())
+	functions = [
+		("__init__", "def __init__(self):\n\tDomainBehavior.__init__(self)"),
+		("extTransition", "def extTransition(self, *args):\n\treturn self.getState()"),
+		("intTransition", "def intTransition(self):\n\treturn self.getState()"),
+		("outputFnc", "def outputFnc(self):\n\treturn {}"),
+		("timeAdvance", "def timeAdvance(self):\n\treturn self.getSigma()"),
+	]
+	answers = []
+
+	for count in range(1, len(functions) + 1):
+		methods = "\n".join(
+			"\t" + body.replace("\n", "\n\t")
+			for _name, body in functions[:count]
+		)
+		answers.append(
+			"from DomainInterface import DomainBehavior\n\n\n"
+			"class Gen(DomainBehavior):\n"
+			f"{methods}\n"
+		)
+
+	iterator = iter(answers)
+	adapter.generate_output = lambda *args, **kwargs: next(iterator)
+
+	code = adapter.generate_model_code(model_json)
+
+	compile(code, "Gen.py", "exec")
+	assert code.count("class Gen(DomainBehavior):") == 1
+	assert "\n\tdef __init__" in code
+	assert "\n\tdef extTransition" in code
+	assert "\n\tdef timeAdvance" in code
+	assert "\n\tclass Gen" not in code
+	print("OK test_generate_model_code_handles_full_class_answers")
+
+
+def test_generate_model_code_handles_indented_import_chunks_and_aliases():
+	"""Answers shaped like live LM Studio chunks stay valid and complete."""
+	adapter = make_adapter(FakeClient())
+	model_json = json.loads(sample_payload())
+	answers = iter(
+		[
+			(
+				"\n\nfrom DomainInterface import DomainBehavior\n\n"
+				"class Gen(DomainBehavior):\n"
+				"    def __init__(self):\n"
+				"        super().__init__()\n"
+				'        self.initPhase("IDLE", INFINITY)\n'
+			),
+			(
+				"\n\nfrom DomainInterface import DomainBehavior\n\n"
+				"\tdef extTransition(self, *args):\n"
+				"\t\treturn self.getState()\n"
+			),
+			(
+				"\n\ndef intTransition(self):\n"
+				"\treturn self.getState()\n"
+			),
+			(
+				"\n\nfrom DomainInterface.Object import Message\n\n"
+				"\tdef outputFunction(self):\n"
+				"\t\treturn {}\n"
+			),
+			(
+				"\n\n\t\tdef timeAdvance(self):\n"
+				"\t\t\treturn self.getSigma()\n"
+			),
+		]
+	)
+
+	adapter.generate_output = lambda *args, **kwargs: next(answers)
+
+	code = adapter.generate_model_code(model_json)
+
+	compile(code, "Gen.py", "exec")
+	assert code.count("class Gen(DomainBehavior):") == 1
+	assert "\n\tdef __init__" in code
+	assert "\n\tdef extTransition(self, *args):" in code
+	assert "\n\tdef intTransition(self):" in code
+	assert "\n\tdef outputFnc(self):" in code
+	assert "def outputFunction" not in code
+	assert "\n\tdef timeAdvance(self):" in code
+	print("OK test_generate_model_code_handles_indented_import_chunks_and_aliases")
+
+
+def test_generate_model_code_retries_missing_method():
+	"""A malformed chunk triggers one repair request instead of losing a method."""
+	adapter = make_adapter(FakeClient())
+	model_json = json.loads(sample_payload())
+	answers = iter(
+		[
+			(
+				"from DomainInterface import DomainBehavior\n\n\n"
+				"class Gen(DomainBehavior):\n"
+				"\tdef __init__(self):\n"
+				"\t\tDomainBehavior.__init__(self)\n"
+			),
+			'@transition("external")',  # incomplete: no method definition
+			"\tdef intTransition(self):\n\t\treturn self.getState()",
+			"\tdef outputFnc(self):\n\t\treturn {}",
+			"\tdef timeAdvance(self):\n\t\treturn self.getSigma()",
+			"\tdef extTransition(self, *args):\n\t\treturn self.getState()",
+		]
+	)
+
+	adapter.generate_output = lambda *args, **kwargs: next(answers)
+
+	code = adapter.generate_model_code(model_json)
+
+	compile(code, "Gen.py", "exec")
+	assert "\n\tdef extTransition(self, *args):" in code
+	assert code.count("class Gen(DomainBehavior):") == 1
+	print("OK test_generate_model_code_retries_missing_method")
+
+
 def test_validation_error_is_reported():
 	client = FakeClient(FakeResponse("not json"))
 	adapter = make_adapter(client)
@@ -250,6 +367,32 @@ def test_file_attachments_supported():
 	print("OK test_file_attachments_supported")
 
 
+def test_atomic_payload_is_normalized_before_validation():
+	payload = json.loads(sample_payload())
+	del payload["specifications"]["model_description"]
+	payload["specifications"]["initial_state"] = "active"
+	payload["extTransition"] = "React to incoming messages."
+	payload["intTransition"] = {"description": "React to internal events."}
+	payload["outputFnc"] = {"description": "Send results."}
+	payload["timeAdvance"] = {"description": "Return sigma."}
+	del payload["ext_transition"]
+	del payload["int_transition"]
+	del payload["output_function"]
+	del payload["time_advance"]
+
+	client = FakeClient(FakeResponse(json.dumps(payload)))
+	adapter = make_adapter(client)
+	model_json = adapter.generate_model_json("A generator")
+
+	specifications = model_json["specifications"]
+	assert specifications["model_description"] == "Gen atomic DEVSimPy model."
+	assert specifications["initial_state"] == {"name": "active", "time": "active"}
+	assert model_json["ext_transition"]["description"] == "React to incoming messages."
+	assert model_json["output_function"]["description"] == "Send results."
+	assert model_json["time_advance"]["description"] == "Return sigma."
+	print("OK test_atomic_payload_is_normalized_before_validation")
+
+
 ### Main ----------------------------------------------------------------
 if __name__ == "__main__":
 	test_request_uses_json_schema()
@@ -258,7 +401,11 @@ if __name__ == "__main__":
 	test_streamed_reasoning_content_is_used_as_fallback()
 	test_extract_json_text()
 	test_generate_model_code_repairs_malformed_chunks()
+	test_generate_model_code_handles_full_class_answers()
+	test_generate_model_code_handles_indented_import_chunks_and_aliases()
+	test_generate_model_code_retries_missing_method()
 	test_validation_error_is_reported()
 	test_file_attachments_supported()
+	test_atomic_payload_is_normalized_before_validation()
 
 	print("\nAll tests passed!")

@@ -103,9 +103,28 @@ if __name__ == "__main__":
 
 	UpdateBuiltins()
 
-import wx
+### The GUI libraries are optional: devsimpy-nogui imports this module
+### headlessly to reuse the SES, ontology, pruning and payload helpers.
+_GUI_ENABLED = bool(getattr(builtins, "GUI_FLAG", True))
 
-from CoupledStructurePreview import StructurePreviewPanel
+if _GUI_ENABLED:
+	import wx
+
+	from CoupledStructurePreview import StructurePreviewPanel
+else:
+
+	class _HeadlessWx:
+		"""Stand-in for the wx classes inherited by the GUI dialogs."""
+
+		class StaticText:
+			pass
+
+		class Dialog:
+			pass
+
+	wx = _HeadlessWx()
+	StructurePreviewPanel = None
+
 from Utilities import load_and_resize_image
 
 from PluginManager import PluginManager
@@ -1656,6 +1675,477 @@ def add_experimental_frame_submodels(structure, ses):
 		labels.add(name.lower())
 
 	return structure
+
+
+def experimental_frame_ses():
+	"""Return a synthetic SES declaring only the Experimental Frame.
+
+	Used when the frame is requested for a coupled model generated without
+	an SES: the same entity and components as an SES-built frame are used.
+	"""
+	return {
+		"name": "CoupledModel",
+		"aspects": [
+			{
+				"name": "ExperimentalFrameAspect",
+				"entities": [experimental_frame_entity()],
+			}
+		],
+		"multi_aspects": [],
+		"specializations": [],
+	}
+
+
+def _experimental_frame_names(ses=None):
+	"""Return the labels of the Generator, Acceptor and Transducer."""
+	defaults = [name for name, _role in EF_COMPONENTS[:3]] or [
+		"Generator",
+		"Acceptor",
+		"Transducer",
+	]
+
+	if ses is not None:
+		components = [
+			str(name).strip()
+			for name, _description in experimental_frame_components(ses)
+			if str(name).strip()
+		]
+
+		if len(components) >= 3:
+			return components[0], components[1], components[2]
+
+	return defaults[0], defaults[1], defaults[2]
+
+
+def _grow_minimum_ports(entry, keys, minimum):
+	"""Raise a declared port count to ``minimum`` without lowering it."""
+	minimum = max(0, int(minimum))
+
+	if _port_count(entry, keys, 1) < minimum:
+		_set_port_count(entry, keys, minimum)
+
+
+def _experimental_frame_connection_signature(connection):
+	"""Return the comparable tuple of a structure connection."""
+	if not isinstance(connection, dict):
+		return None
+
+	source = str(_first_entry_value(connection, CONNECTION_SOURCE_KEYS, "") or "").strip()
+	target = str(_first_entry_value(connection, CONNECTION_TARGET_KEYS, "") or "").strip()
+
+	if not source or not target:
+		return None
+
+	source_port = _port_index(_first_entry_value(connection, CONNECTION_SOURCE_PORT_KEYS, 0))
+	target_port = _port_index(_first_entry_value(connection, CONNECTION_TARGET_PORT_KEYS, 0))
+
+	return source.lower(), source_port, target.lower(), target_port
+
+
+def wire_experimental_frame(structure, ses=None):
+	"""Wire the Experimental Frame to the system under study in ``structure``.
+
+	The frame components are peers of the system submodels inside the coupled
+	model. The couplings required by :func:`experimental_frame_coupling_section`
+	are added deterministically when the AI forgot them:
+
+	- Generator output 0 feeds every input port of the system submodels;
+	- every output port of the system submodels feeds Acceptor input 0;
+	- Generator output 0 feeds Transducer input 0;
+	- Acceptor output 0 feeds Transducer input 1.
+
+	Existing couplings are kept and connections already present are not
+	duplicated. The Generator, Acceptor and Transducer port counts are raised
+	to the minimum needed by their role. ``structure`` is modified in place
+	and returned.
+	"""
+	if not isinstance(structure, dict):
+		return structure
+
+	submodels_key = next(
+		(
+			candidate
+			for candidate in SUB_MODEL_CONTAINER_KEYS
+			if isinstance(structure.get(candidate), list)
+		),
+		None,
+	)
+
+	if submodels_key is None:
+		return structure
+
+	submodels = structure[submodels_key]
+	connections_key = next(
+		(
+			candidate
+			for candidate in CONNECTION_CONTAINER_KEYS
+			if isinstance(structure.get(candidate), list)
+		),
+		None,
+	)
+
+	if connections_key is None:
+		connections_key = CONNECTION_CONTAINER_KEYS[0]
+		structure[connections_key] = []
+
+	connections = structure[connections_key]
+	by_lower = {}
+
+	for entry in submodels:
+		if not isinstance(entry, dict):
+			continue
+
+		label = str(_first_entry_value(entry, SUB_MODEL_LABEL_KEYS, "") or "").strip()
+
+		if label and label.lower() not in by_lower:
+			by_lower[label.lower()] = (label, entry)
+
+	generator_name, acceptor_name, transducer_name = _experimental_frame_names(ses)
+	generator = by_lower.get(generator_name.lower())
+	acceptor = by_lower.get(acceptor_name.lower())
+	transducer = by_lower.get(transducer_name.lower())
+
+	if not (generator and acceptor and transducer):
+		return structure
+
+	generator_label, generator_entry = generator
+	acceptor_label, acceptor_entry = acceptor
+	transducer_label, transducer_entry = transducer
+
+	### the frame components always expose the ports required by their role
+	_grow_minimum_ports(generator_entry, PORT_OUTPUT_KEYS, 1)
+	_grow_minimum_ports(acceptor_entry, PORT_INPUT_KEYS, 1)
+	_grow_minimum_ports(acceptor_entry, PORT_OUTPUT_KEYS, 1)
+	_grow_minimum_ports(transducer_entry, PORT_INPUT_KEYS, 2)
+	_grow_minimum_ports(transducer_entry, PORT_OUTPUT_KEYS, 1)
+
+	existing = set()
+	used_ports = {}
+
+	def signatures(connection):
+		signature = _experimental_frame_connection_signature(connection)
+
+		if signature is not None:
+			existing.add(signature)
+			source, source_port, target, target_port = signature
+
+			if source in by_lower:
+				counts = used_ports.setdefault(source, [0, 0])
+				counts[1] = max(counts[1], source_port + 1)
+
+			if target in by_lower:
+				counts = used_ports.setdefault(target, [0, 0])
+				counts[0] = max(counts[0], target_port + 1)
+
+	for connection in connections:
+		signatures(connection)
+
+	def port_counts(label, entry):
+		lower = label.lower()
+		used_inputs, used_outputs = used_ports.get(lower, (0, 0))
+
+		return (
+			max(_port_count(entry, PORT_INPUT_KEYS, 1), used_inputs),
+			max(_port_count(entry, PORT_OUTPUT_KEYS, 1), used_outputs),
+		)
+
+	def add(source_label, source_port, target_label, target_port):
+		source_port = _port_index(source_port)
+		target_port = _port_index(target_port)
+		signature = (
+			source_label.lower(),
+			source_port,
+			target_label.lower(),
+			target_port,
+		)
+
+		if signature in existing:
+			return
+
+		connections.append(
+			{
+				"source": source_label,
+				"source_port": source_port,
+				"target": target_label,
+				"target_port": target_port,
+			}
+		)
+		existing.add(signature)
+
+	frame_lower = {
+		generator_label.lower(),
+		acceptor_label.lower(),
+		transducer_label.lower(),
+	}
+
+	for lower, (label, entry) in by_lower.items():
+		if lower in frame_lower:
+			continue
+
+		input_ports, output_ports = port_counts(label, entry)
+
+		for port in range(input_ports):
+			add(generator_label, 0, label, port)
+
+		for port in range(output_ports):
+			add(label, port, acceptor_label, 0)
+
+	add(generator_label, 0, transducer_label, 0)
+	add(acceptor_label, 0, transducer_label, 1)
+
+	return structure
+
+
+def integrate_experimental_frame(structure, ses=None, inputs=None, outputs=None):
+	"""Declare and wire the Experimental Frame in a coupled ``structure``.
+
+	When ``ses`` describes a frame, its component names are used (they can be
+	renamed by the SES axiom of uniformity); otherwise the default Generator,
+	Acceptor and Transducer are declared with :func:`experimental_frame_ses`.
+	Missing frame submodels are added, the required couplings are wired, and
+	the declared port counts are grown to fit every connection.
+	"""
+	if not isinstance(structure, dict):
+		return structure
+
+	frame_ses = (
+		ses
+		if ses is not None and experimental_frame_components(ses)
+		else experimental_frame_ses()
+	)
+
+	structure = add_experimental_frame_submodels(structure, frame_ses)
+	structure = grow_declared_ports(structure, inputs=inputs, outputs=outputs)
+	structure = wire_experimental_frame(structure, frame_ses)
+
+	return grow_declared_ports(structure, inputs=inputs, outputs=outputs)
+
+
+def _experimental_frame_wiring_errors(labels, port_counts, connections, ses=None):
+	"""Return the missing Experimental Frame couplings of a model."""
+	generator_name, acceptor_name, transducer_name = _experimental_frame_names(ses)
+	by_lower = {}
+
+	for label in labels or []:
+		text = str(label or "").strip()
+
+		if text:
+			by_lower.setdefault(text.lower(), text)
+
+	errors = []
+	actual = {}
+
+	for role, name in (
+		("Generator", generator_name),
+		("Acceptor", acceptor_name),
+		("Transducer", transducer_name),
+	):
+		label = by_lower.get(name.lower())
+
+		if label is None:
+			errors.append(
+				_("The Experimental Frame {role} ('{name}') is missing.").format(
+					role=role, name=name
+				)
+			)
+		else:
+			actual[role] = label
+
+	if errors:
+		return errors
+
+	ef_lower = {label.lower() for label in actual.values()}
+	signatures = set()
+
+	for connection in connections or []:
+		if not isinstance(connection, tuple) or len(connection) != 4:
+			continue
+
+		source, source_port, target, target_port = connection
+		signatures.add(
+			(
+				str(source).strip().lower(),
+				_port_index(source_port),
+				str(target).strip().lower(),
+				_port_index(target_port),
+			)
+		)
+
+	generator_lower = actual["Generator"].lower()
+	acceptor_lower = actual["Acceptor"].lower()
+	transducer_lower = actual["Transducer"].lower()
+	system_labels = [
+		(lower, label) for lower, label in by_lower.items() if lower not in ef_lower
+	]
+
+	if not system_labels:
+		errors.append(
+			_("The coupled model has no system-under-study submodel besides the Experimental Frame.")
+		)
+
+	for lower, label in system_labels:
+		input_ports, output_ports = port_counts.get(lower, (0, 0))
+
+		for port in range(max(0, int(input_ports))):
+			if (generator_lower, 0, lower, port) not in signatures:
+				errors.append(
+					_("Generator is not coupled to input port {port} of '{label}'.").format(
+						port=port, label=label
+					)
+				)
+
+		for port in range(max(0, int(output_ports))):
+			if (lower, port, acceptor_lower, 0) not in signatures:
+				errors.append(
+					_("Output port {port} of '{label}' is not coupled to Acceptor.").format(
+						port=port, label=label
+					)
+				)
+
+	if (generator_lower, 0, transducer_lower, 0) not in signatures:
+		errors.append(_("Generator is not coupled to the Transducer."))
+
+	if (acceptor_lower, 0, transducer_lower, 1) not in signatures:
+		errors.append(_("Acceptor is not coupled to the Transducer."))
+
+	return errors
+
+
+def experimental_frame_wiring_errors(structure, ses=None):
+	"""Return the missing Experimental Frame couplings of ``structure``."""
+	if not isinstance(structure, dict):
+		return [_("The coupled structure is not available.")]
+
+	submodels = _first_entry_value(structure, SUB_MODEL_CONTAINER_KEYS, [])
+
+	if not isinstance(submodels, list):
+		return [_("The coupled structure declares no submodel.")]
+
+	labels = []
+	port_counts = {}
+
+	for position, entry in enumerate(submodels):
+		if not isinstance(entry, dict):
+			continue
+
+		label = str(
+			_first_entry_value(entry, SUB_MODEL_LABEL_KEYS, f"Model{position + 1}") or ""
+		).strip()
+
+		if not label:
+			continue
+
+		labels.append(label)
+		port_counts.setdefault(
+			label.lower(),
+			(
+				_port_count(entry, PORT_INPUT_KEYS, 1),
+				_port_count(entry, PORT_OUTPUT_KEYS, 1),
+			),
+		)
+
+	connections = []
+	raw_connections = _first_entry_value(structure, CONNECTION_CONTAINER_KEYS, [])
+
+	for connection in raw_connections if isinstance(raw_connections, list) else []:
+		signature = _experimental_frame_connection_signature(connection)
+
+		if signature is not None:
+			connections.append(signature)
+
+	return _experimental_frame_wiring_errors(
+		labels, port_counts, connections, ses=ses
+	)
+
+
+def diagram_experimental_frame_wiring_errors(diagram, ses=None):
+	"""Return the missing Experimental Frame couplings of a loaded diagram."""
+	try:
+		from Container import Block, ConnectionShape, ContainerBlock, iPort, oPort
+	except Exception as error:
+		return [
+			_("The coupled model diagram cannot be inspected: {error}").format(
+				error=error
+			)
+		]
+
+	if diagram is None:
+		return [_("The coupled model diagram is not available.")]
+
+	try:
+		root_shapes = list(diagram.GetShapeList() or [])
+	except Exception as error:
+		return [
+			_("The coupled model diagram cannot be inspected: {error}").format(
+				error=error
+			)
+		]
+
+	container = next(
+		(shape for shape in root_shapes if isinstance(shape, ContainerBlock)),
+		None,
+	)
+
+	if container is not None:
+		try:
+			root_shapes = list(container.GetShapeList() or [])
+		except Exception as error:
+			return [
+				_("The coupled model diagram cannot be inspected: {error}").format(
+					error=error
+				)
+			]
+
+	labels = []
+	port_counts = {}
+	connections = []
+
+	for shape in root_shapes:
+		if isinstance(shape, ConnectionShape):
+			try:
+				source_shape, source_port = shape.getInput()
+				target_shape, target_port = shape.getOutput()
+			except (AttributeError, TypeError, ValueError):
+				try:
+					source_shape, source_port = shape.input
+					target_shape, target_port = shape.output
+				except (AttributeError, TypeError, ValueError):
+					continue
+
+			source_label = str(getattr(source_shape, "label", "") or "").strip()
+			target_label = str(getattr(target_shape, "label", "") or "").strip()
+
+			if source_label and target_label:
+				connections.append(
+					(
+						source_label.lower(),
+						_port_index(source_port),
+						target_label.lower(),
+						_port_index(target_port),
+					)
+				)
+
+			continue
+
+		if isinstance(shape, (iPort, oPort, ContainerBlock)):
+			continue
+
+		if isinstance(shape, Block):
+			label = str(getattr(shape, "label", "") or "").strip()
+
+			if label:
+				labels.append(label)
+				port_counts.setdefault(
+					label.lower(),
+					(
+						_port_index(getattr(shape, "input", 0)),
+						_port_index(getattr(shape, "output", 0)),
+					),
+				)
+
+	return _experimental_frame_wiring_errors(
+		labels, port_counts, connections, ses=ses
+	)
 
 
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
@@ -3973,12 +4463,18 @@ def generate_coupled_structure(
 		stop_event=stop_event,
 	)
 
+	structure = parse_json_object(raw)
+
+	if experimental_frame_present(ses):
+		### the frame components are declared and coupled to the system
+		structure = integrate_experimental_frame(
+			structure, ses, inputs=inputs, outputs=outputs
+		)
+	else:
+		structure = grow_declared_ports(structure, inputs=inputs, outputs=outputs)
+
 	return normalize_coupled_structure(
-		grow_declared_ports(
-			add_experimental_frame_submodels(parse_json_object(raw), ses),
-			inputs=inputs,
-			outputs=outputs,
-		),
+		structure,
 		catalog=catalog,
 		name=model_name,
 		inputs=inputs,
@@ -4030,21 +4526,15 @@ def generate_coupled_structure_without_ses(
 
 	if experimental_frame:
 		### a frame with no SES: the components are declared from their role
-		frame_ses = {
-			"name": "CoupledModel",
-			"aspects": [
-				{
-					"name": "ExperimentalFrameAspect",
-					"entities": [experimental_frame_entity()],
-				}
-			],
-			"multi_aspects": [],
-			"specializations": [],
-		}
-		structure = add_experimental_frame_submodels(structure, frame_ses)
+		### and deterministically coupled to the system under study
+		structure = integrate_experimental_frame(
+			structure, inputs=inputs, outputs=outputs
+		)
+	else:
+		structure = grow_declared_ports(structure, inputs=inputs, outputs=outputs)
 
 	return normalize_coupled_structure(
-		grow_declared_ports(structure, inputs=inputs, outputs=outputs),
+		structure,
 		catalog=catalog,
 		name=model_name,
 		inputs=inputs,
@@ -10475,11 +10965,12 @@ def UnConfig():
 
 
 ### the coupled-model AI assistant receives its model chooser the same way
-_install_coupled_model_selector_hook()
-
 ### the SES of a coupled model is re-embedded after every save
-if not install_ses_persistence_hook():
-	_log("SES persistence hook not installed")
+if _GUI_ENABLED:
+	_install_coupled_model_selector_hook()
+
+	if not install_ses_persistence_hook():
+		_log("SES persistence hook not installed")
 
 
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
@@ -11901,7 +12392,8 @@ def _self_test():
 	generated = behavior_structure()
 	generate_missing_submodel_code(generated, FakeCodeAdapter("class Gen: pass\n"))
 
-	assert generated["submodels"][0]["code"] == "class Gen: pass\n"
+	### the single-line class is expanded by the deterministic repair
+	assert generated["submodels"][0]["code"] == "class Gen:\n\tpass\n"
 	assert generated["submodels"][0]["generate"] == "behavior"
 	assert "code" not in generated["submodels"][1]
 
@@ -11982,7 +12474,7 @@ def _self_test():
 		)
 
 		assert copied["submodels"][0]["generate"] == "copy"
-		assert copied["submodels"][0]["code"] == "class PriorityQueue: pass\n"
+		assert copied["submodels"][0]["code"] == "class PriorityQueue:\n\tpass\n"
 		assert (
 			copy_adapter.model_jsons[0]["specifications"]["starting_source_code"]
 			== source_code
@@ -12549,6 +13041,43 @@ def _self_test():
 
 	assert built_labels == {"Robot", "Generator", "Acceptor", "Transducer"}
 	assert "Experimental Frame (EF)" in structure_adapter.prompt
+
+	### the frame components are deterministically wired to the system
+	built_ports = {
+		entry["label"]: (entry["inputs"], entry["outputs"])
+		for entry in built["submodels"]
+	}
+	built_connections = {
+		(
+			connection["source"],
+			connection["source_port"],
+			connection["target"],
+			connection["target_port"],
+		)
+		for connection in built["connections"]
+	}
+
+	assert built_ports["Generator"] == (1, 1)
+	assert built_ports["Acceptor"] == (1, 1)
+	assert built_ports["Transducer"] == (2, 1)
+	assert built_connections >= {
+		("Generator", 0, "Robot", 0),
+		("Robot", 0, "Acceptor", 0),
+		("Generator", 0, "Transducer", 0),
+		("Acceptor", 0, "Transducer", 1),
+	}
+	assert experimental_frame_wiring_errors(built, generated_framed) == []
+
+	### a missing coupling is reported by the verification helper
+	broken = json.loads(json.dumps(built))
+	broken["connections"] = [
+		connection
+		for connection in broken["connections"]
+		if not (
+			connection["source"] == "Generator" and connection["target"] == "Robot"
+		)
+	]
+	assert experimental_frame_wiring_errors(broken, generated_framed)
 
 	### ------------------------------------------------------------------
 	### Attached files

@@ -47,7 +47,6 @@ GENERATED_CHUNKS = {
 		"from DomainInterface import DomainBehavior\n\n\n"
 		"class Ticker(DomainBehavior):\n"
 		"\tdef __init__(self):\n"
-		"\t\tDomainBehavior.__init__(self)\n"
 		'\t\tself.initPhase("IDLE", INFINITY)\n'
 	),
 	"ext_transition": (
@@ -158,6 +157,41 @@ def simple_structure():
 	)
 
 
+def system_structure():
+	return json.dumps(
+		{
+			"name": "traffic",
+			"description": "source to sink system",
+			"inputs": 0,
+			"outputs": 0,
+			"submodels": [
+				{
+					"label": "Source",
+					"generate": "behavior",
+					"behavior": "periodic source",
+					"inputs": 0,
+					"outputs": 1,
+				},
+				{
+					"label": "Sink",
+					"generate": "behavior",
+					"behavior": "collects values",
+					"inputs": 1,
+					"outputs": 1,
+				},
+			],
+			"connections": [
+				{
+					"source": "Source",
+					"source_port": 0,
+					"target": "Sink",
+					"target_port": 0,
+				},
+			],
+		}
+	)
+
+
 def full_responder(messages):
 	last = messages[-1]["content"] if messages else ""
 	full = "\n".join(message.get("content", "") for message in messages)
@@ -187,6 +221,118 @@ def full_responder(messages):
 			"connections": [],
 		}
 	)
+
+
+def system_full_responder(messages):
+	last = messages[-1]["content"] if messages else ""
+	full = "\n".join(message.get("content", "") for message in messages)
+
+	if "Generate code for the" in last:
+		function_name = last.split("Generate code for the ", 1)[1].split(" function", 1)[0].strip()
+		return GENERATED_CHUNKS[function_name]
+
+	if "Create an atomic DEVSimPy model" in full:
+		return json.dumps(ATOMIC_JSON)
+
+	return system_structure()
+
+
+INSPECT_MODEL_SCRIPT = r'''import builtins
+import json
+import sys
+
+package_dir, model_path, output_path = sys.argv[1:4]
+
+if package_dir not in sys.path:
+	sys.path.insert(0, package_dir)
+
+import config
+
+builtins.__dict__.update(config.GLOBAL_SETTINGS)
+builtins.__dict__.update(config.USER_SETTINGS)
+builtins.GUI_FLAG = False
+
+from Container import Block, ConnectionShape, ContainerBlock, iPort, oPort
+from InteractionYAML import YAMLHandler
+from plugins import ses_generator
+
+handler = YAMLHandler(model_path)
+diagram = handler.getDiagram()
+root_shapes = list(diagram.GetShapeList() or [])
+container = next(
+	(shape for shape in root_shapes if isinstance(shape, ContainerBlock)),
+	None,
+)
+
+if container is not None:
+	root_shapes = list(container.GetShapeList() or [])
+
+labels = []
+ports = {}
+connections = []
+
+for shape in root_shapes:
+	if isinstance(shape, ConnectionShape):
+		source_shape, source_port = shape.getInput()
+		target_shape, target_port = shape.getOutput()
+		connections.append(
+			[
+				str(source_shape.label),
+				int(source_port),
+				str(target_shape.label),
+				int(target_port),
+			]
+		)
+	elif isinstance(shape, Block) and not isinstance(
+		shape, (iPort, oPort, ContainerBlock)
+	):
+		label = str(shape.label)
+		labels.append(label)
+		ports[label] = [int(shape.input), int(shape.output)]
+
+result = {
+	"valid": bool(getattr(handler, "filename_is_valid", False)),
+	"labels": sorted(labels),
+	"ports": ports,
+	"connections": sorted(connections),
+	"ef_errors": ses_generator.diagram_experimental_frame_wiring_errors(diagram),
+}
+
+with open(output_path, "w", encoding="utf-8") as stream:
+	json.dump(result, stream)
+'''
+
+
+def inspect_generated_model(model_path):
+	temp_dir = tempfile.mkdtemp()
+
+	try:
+		script_path = os.path.join(temp_dir, "inspect_model.py")
+		result_path = os.path.join(temp_dir, "inspection.json")
+
+		with open(script_path, "w", encoding="utf-8") as stream:
+			stream.write(INSPECT_MODEL_SCRIPT)
+
+		result = subprocess.run(
+			[
+				sys.executable,
+				script_path,
+				os.path.join(REPO_DIR, "devsimpy"),
+				model_path,
+				result_path,
+			],
+			cwd=REPO_DIR,
+			capture_output=True,
+			text=True,
+			timeout=120,
+			check=False,
+		)
+		assert result.returncode == 0, result.stderr
+
+		with open(result_path, "r", encoding="utf-8") as stream:
+			return json.load(stream)
+	finally:
+		shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def test_cli_validation():
@@ -245,6 +391,38 @@ def test_cli_validation():
 		)
 		assert result.returncode != 0
 		assert "-ai_create" in result.stderr
+		assert not os.path.exists(os.path.join(temp_dir, "ai_generated"))
+
+		result = run_cli(
+			temp_dir,
+			"traffic.dsp",
+			"-ai_provider",
+			"ChatGPT",
+			"-ai_model",
+			"fake-model",
+			"-ai_api_key",
+			SECRET,
+			"-with_ef",
+		)
+		assert result.returncode != 0
+		assert "-with_ef requires -ai_create" in result.stderr
+		assert not os.path.exists(os.path.join(temp_dir, "ai_generated"))
+
+		result = run_cli(
+			temp_dir,
+			"traffic.json",
+			"-ai_provider",
+			"ChatGPT",
+			"-ai_model",
+			"fake-model",
+			"-ai_api_key",
+			SECRET,
+			"-ai_create_ses",
+			"a traffic light",
+			"-with_ef",
+		)
+		assert result.returncode != 0
+		assert "-with_ef cannot be used with -ai_create_ses" in result.stderr
 		assert not os.path.exists(os.path.join(temp_dir, "ai_generated"))
 	finally:
 		shutil.rmtree(temp_dir, ignore_errors=True)
@@ -313,6 +491,13 @@ def test_structure_only_generation_and_overwrite():
 			assert "ShouldNotBeUsed" not in code
 			assert "Empty atomic model generated" in code
 
+		inspection = inspect_generated_model(os.path.join(run_dir, "traffic.dsp"))
+		assert inspection["valid"] is True
+		assert any(
+			"Experimental Frame Generator" in error
+			for error in inspection["ef_errors"]
+		)
+
 		with open(expected[3], "r", encoding="utf-8") as log_file:
 			trace = log_file.read()
 
@@ -327,6 +512,153 @@ def test_structure_only_generation_and_overwrite():
 		shutil.rmtree(temp_dir, ignore_errors=True)
 
 	print("OK test_structure_only_generation_and_overwrite")
+
+
+def test_structure_only_grows_declared_ports():
+	structure = {
+		"name": "traffic",
+		"description": "ports grow to fit connections",
+		"inputs": 0,
+		"outputs": 0,
+		"submodels": [
+			{
+				"label": "Source",
+				"generate": "behavior",
+				"behavior": "periodic source",
+				"inputs": 0,
+				"outputs": 1,
+			},
+			{
+				"label": "Sink",
+				"generate": "behavior",
+				"behavior": "counter",
+				"inputs": 1,
+				"outputs": 1,
+			},
+		],
+		"connections": [
+			{
+				"source": "Source",
+				"source_port": 0,
+				"target": "Sink",
+				"target_port": 1,
+			},
+			{
+				"source": "Sink",
+				"source_port": 1,
+				"target": "__output__",
+				"target_port": 1,
+			},
+		],
+	}
+	server, url, _requests = start_fake_server(lambda messages: json.dumps(structure))
+	temp_dir = tempfile.mkdtemp()
+
+	try:
+		result = run_cli(
+			temp_dir,
+			"traffic.dsp",
+			*ai_arguments(
+				url,
+				"-ai_create",
+				"generate traffic model",
+				"-ai_structure_only",
+			),
+		)
+		assert result.returncode == 0, result.stderr
+
+		run_dir = os.path.join(temp_dir, "ai_generated", "traffic")
+		with open(os.path.join(run_dir, "log.md"), "r", encoding="utf-8") as log_file:
+			trace = log_file.read()
+
+		assert "Structure validated: 2 submodel(s), 2 connection(s)." in trace
+		assert "Generation failed" not in trace
+	finally:
+		server.shutdown()
+		shutil.rmtree(temp_dir, ignore_errors=True)
+
+	print("OK test_structure_only_grows_declared_ports")
+
+
+def test_with_ef_structure_only_generation():
+	server, url, requests = start_fake_server(lambda messages: system_structure())
+	temp_dir = tempfile.mkdtemp()
+
+	try:
+		result = run_cli(
+			temp_dir,
+			"traffic.dsp",
+			*ai_arguments(
+				url,
+				"-ai_create",
+				"a source sink system",
+				"-with_ef",
+				"-ai_structure_only",
+			),
+		)
+		assert result.returncode == 0, result.stderr
+		assert "Generated model:" in result.stdout
+		assert len(requests) == 1
+
+		run_dir = os.path.join(temp_dir, "ai_generated", "traffic")
+		dsp_path = os.path.join(run_dir, "traffic.dsp")
+		expected = [
+			dsp_path,
+			os.path.join(run_dir, "traffic.cmd"),
+			os.path.join(run_dir, "traffic_Source.amd"),
+			os.path.join(run_dir, "traffic_Sink.amd"),
+			os.path.join(run_dir, "traffic_Generator.amd"),
+			os.path.join(run_dir, "traffic_Acceptor.amd"),
+			os.path.join(run_dir, "traffic_Transducer.amd"),
+			os.path.join(run_dir, "log.md"),
+		]
+
+		for path in expected:
+			assert os.path.exists(path), path
+
+		structure_request = "\n".join(
+			message.get("content", "") for message in requests[0]
+		)
+		assert "Experimental Frame (EF)" in structure_request
+
+		with open(expected[-1], "r", encoding="utf-8") as log_file:
+			trace = log_file.read()
+
+		assert "Experimental Frame: included (-with_ef)" in trace
+		assert (
+			"Experimental Frame wiring verified: Generator -> system inputs, "
+			"system outputs -> Acceptor, Generator/Acceptor -> Transducer."
+		) in trace
+		assert "Structure validated: 5 submodel(s), 6 connection(s)." in trace
+		assert "Generation failed" not in trace
+		assert SECRET not in trace
+
+		inspection = inspect_generated_model(dsp_path)
+		assert inspection["valid"] is True
+		assert inspection["labels"] == sorted(
+			["Source", "Sink", "Generator", "Acceptor", "Transducer"]
+		)
+		assert inspection["ports"]["Generator"] == [1, 1]
+		assert inspection["ports"]["Acceptor"] == [1, 1]
+		assert inspection["ports"]["Transducer"] == [2, 1]
+		assert inspection["ef_errors"] == []
+
+		connections = {tuple(item) for item in inspection["connections"]}
+		expected_connections = {
+			("Source", 0, "Sink", 0),
+			("Source", 0, "Acceptor", 0),
+			("Sink", 0, "Acceptor", 0),
+			("Generator", 0, "Sink", 0),
+			("Generator", 0, "Transducer", 0),
+			("Acceptor", 0, "Transducer", 1),
+		}
+
+		assert expected_connections <= connections
+	finally:
+		server.shutdown()
+		shutil.rmtree(temp_dir, ignore_errors=True)
+
+	print("OK test_with_ef_structure_only_generation")
 
 
 def test_explicit_output_directory():
@@ -394,6 +726,7 @@ def test_full_generation_and_ai_test():
 			python_entries = [name for name in archive.namelist() if name.endswith(".py")]
 			code = archive.read(python_entries[0]).decode("utf-8")
 			assert "class Ticker(DomainBehavior)" in code
+			assert "DomainBehavior.__init__(self)" in code
 			assert "Empty atomic model generated" not in code
 
 		with open(os.path.join(run_dir, "log.md"), "r", encoding="utf-8") as log_file:
@@ -410,6 +743,140 @@ def test_full_generation_and_ai_test():
 		shutil.rmtree(temp_dir, ignore_errors=True)
 
 	print("OK test_full_generation_and_ai_test")
+
+
+def test_ai_test_verifies_experimental_frame():
+	server, url, _requests = start_fake_server(system_full_responder)
+	temp_dir = tempfile.mkdtemp()
+
+	try:
+		result = run_cli(
+			temp_dir,
+			"traffic.dsp",
+			*ai_arguments(
+				url,
+				"-ai_create",
+				"a source sink system",
+				"-with_ef",
+				"-ai_test",
+				"4",
+				"-kernel",
+				"PyDEVS",
+				"-name",
+				"ef_run",
+			),
+		)
+		assert result.returncode == 0, result.stderr
+		assert "Generated model:" in result.stdout
+
+		run_dir = os.path.join(temp_dir, "ai_generated", "traffic")
+		dsp_path = os.path.join(run_dir, "traffic.dsp")
+		log_path = os.path.join(run_dir, "log.md")
+
+		assert os.path.exists(dsp_path)
+		assert os.path.exists(log_path)
+
+		with open(log_path, "r", encoding="utf-8") as log_file:
+			trace = log_file.read()
+
+		assert "Experimental Frame: included (-with_ef)" in trace
+		assert "Experimental Frame analysis verified in the generated model." in trace
+		assert "Test simulation completed." in trace
+		assert "Test simulation failed" not in trace
+		assert SECRET not in trace
+
+		inspection = inspect_generated_model(dsp_path)
+		assert inspection["valid"] is True
+		assert inspection["ef_errors"] == []
+		assert set(inspection["labels"]) == {
+			"Source",
+			"Sink",
+			"Generator",
+			"Acceptor",
+			"Transducer",
+		}
+
+		connections = {tuple(item) for item in inspection["connections"]}
+		assert ("Generator", 0, "Sink", 0) in connections
+		assert ("Source", 0, "Acceptor", 0) in connections
+		assert ("Sink", 0, "Acceptor", 0) in connections
+		assert ("Generator", 0, "Transducer", 0) in connections
+		assert ("Acceptor", 0, "Transducer", 1) in connections
+	finally:
+		server.shutdown()
+		shutil.rmtree(temp_dir, ignore_errors=True)
+
+	print("OK test_ai_test_verifies_experimental_frame")
+
+
+def test_ai_test_reports_simulation_error():
+	def broken_responder(messages):
+		last = messages[-1]["content"] if messages else ""
+		full = "\n".join(message.get("content", "") for message in messages)
+
+		if "Generate code for the" in last:
+			function_name = last.split("Generate code for the ", 1)[1].split(" function", 1)[0].strip()
+			if function_name == "init_function":
+				return (
+					"from DomainInterface import DomainBehavior\n\n\n"
+					"class Ticker(DomainBehavior):\n"
+					"\tdef __init__(self):\n"
+					'\t\tself.initPhase("IDLE", 1.0)\n'
+				)
+			if function_name == "time_advance":
+				return (
+					'@handler("time_advance")\n'
+					"def timeAdvance(self):\n"
+					'\treturn 1 + "x"\n'
+				)
+			return GENERATED_CHUNKS[function_name]
+
+		if "Create an atomic DEVSimPy model" in full:
+			return json.dumps(ATOMIC_JSON)
+
+		return json.dumps(
+			{
+				"name": "traffic",
+				"description": "broken generator",
+				"inputs": 0,
+				"outputs": 0,
+				"submodels": [
+					{
+						"label": "Ticker",
+						"generate": "behavior",
+						"behavior": "periodic source",
+						"inputs": 0,
+						"outputs": 1,
+					}
+				],
+				"connections": [],
+			}
+		)
+
+	server, url, _requests = start_fake_server(broken_responder)
+	temp_dir = tempfile.mkdtemp()
+
+	try:
+		result = run_cli(
+			temp_dir,
+			"traffic.dsp",
+			*ai_arguments(
+				url,
+				"-ai_create",
+				"a broken generator",
+				"-ai_test",
+				"4",
+				"-kernel",
+				"PyDEVS",
+			),
+		)
+		assert result.returncode != 0
+		assert "Test simulation failed" in result.stderr
+	finally:
+		server.shutdown()
+		shutil.rmtree(temp_dir, ignore_errors=True)
+
+	print("OK test_ai_test_reports_simulation_error")
 
 
 def test_preflight_failure_leaves_no_dsp():
@@ -489,8 +956,12 @@ if __name__ == "__main__":
 
 	test_cli_validation()
 	test_structure_only_generation_and_overwrite()
+	test_structure_only_grows_declared_ports()
+	test_with_ef_structure_only_generation()
 	test_explicit_output_directory()
 	test_full_generation_and_ai_test()
+	test_ai_test_verifies_experimental_frame()
+	test_ai_test_reports_simulation_error()
 	test_preflight_failure_leaves_no_dsp()
 	test_ai_management_flags_unchanged()
 

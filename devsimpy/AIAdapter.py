@@ -28,6 +28,7 @@
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
 """
 
+import ast
 import json
 import logging
 from abc import ABC, abstractmethod
@@ -115,9 +116,512 @@ class AtomicModel(BaseModel):
 	time_advance: Function
 
 
+_ATOMIC_FUNCTION_DEFAULTS = {
+	"init_function": "Initialize the model state and initial phase.",
+	"ext_transition": "Handle incoming messages and update the state.",
+	"int_transition": "Update the state after an internal event.",
+	"output_function": "Emit messages on the output ports.",
+	"time_advance": "Return the current sigma using getSigma().",
+}
+
+_ATOMIC_FUNCTION_ALIASES = {
+	"init_function": ("init_function", "initFunction", "init", "constructor"),
+	"ext_transition": (
+		"ext_transition",
+		"extTransition",
+		"external_transition",
+	),
+	"int_transition": (
+		"int_transition",
+		"intTransition",
+		"internal_transition",
+	),
+	"output_function": (
+		"output_function",
+		"outputFnc",
+		"outputFunction",
+		"output_function_code",
+	),
+	"time_advance": ("time_advance", "timeAdvance", "time_advance_function"),
+}
+
+_ATOMIC_SPECIFICATION_ALIASES = {
+	"input_port": ("input_port", "input_ports", "inputs", "inputPort"),
+	"output_port": ("output_port", "output_ports", "outputs", "outputPort"),
+	"model_name": ("model_name", "modelName", "name", "class_name"),
+	"model_type": ("model_type", "modelType", "type"),
+	"states": ("states", "state"),
+	"model_description": (
+		"model_description",
+		"modelDescription",
+		"description",
+		"summary",
+	),
+	"initial_state": ("initial_state", "initialState"),
+	"model_properties": (
+		"model_properties",
+		"modelProperties",
+		"properties",
+	),
+}
+
+
+def _atomic_text(value, default=""):
+	"""Return ``value`` as text suitable for the JSON specification."""
+	if value is None:
+		return default
+	if isinstance(value, str):
+		return value
+	if isinstance(value, (dict, list)):
+		try:
+			return json.dumps(value, ensure_ascii=False, default=str)
+		except (TypeError, ValueError):
+			return str(value)
+	return str(value)
+
+
+def _atomic_int(value, default=0):
+	"""Return a non-negative integer for port counts."""
+	if isinstance(value, bool):
+		return int(value)
+	try:
+		return max(0, int(value))
+	except (TypeError, ValueError):
+		return default
+
+
+def _atomic_state(value, fallback_name="IDLE"):
+	"""Normalize a state entry to ``{name, time}``."""
+	fallback = _atomic_text(fallback_name, "IDLE").strip() or "IDLE"
+	if isinstance(value, dict):
+		name = (
+			value.get("name")
+			or value.get("state")
+			or value.get("phase")
+			or fallback
+		)
+		time = value.get("time")
+		if time is None or time == "":
+			time = value.get("sigma", "INFINITY")
+		if not isinstance(time, (str, int, float)) or isinstance(time, bool):
+			time = "INFINITY"
+		return {"name": _atomic_text(name, fallback), "time": time}
+	if isinstance(value, str) and value.strip():
+		return {"name": value.strip(), "time": "INFINITY"}
+	return {"name": fallback, "time": "INFINITY"}
+
+
+def _atomic_property(value, index):
+	"""Normalize one entry of ``model_properties``."""
+	fallback_name = f"property_{index}"
+	if not isinstance(value, dict):
+		return {
+			"name": fallback_name,
+			"var_type": "str",
+			"value": _atomic_text(value, ""),
+			"description": "",
+		}
+
+	name = _atomic_text(value.get("name") or value.get("id"), fallback_name)
+	var_type = _atomic_text(value.get("var_type") or value.get("type"), "str")
+	raw_value = value.get("value", value.get("default", ""))
+	if isinstance(raw_value, bool):
+		normalized_value = "True" if raw_value else "False"
+	elif isinstance(raw_value, (str, int, float)):
+		normalized_value = raw_value
+	elif raw_value is None:
+		normalized_value = ""
+	else:
+		normalized_value = _atomic_text(raw_value, "")
+	return {
+		"name": name or fallback_name,
+		"var_type": var_type or "str",
+		"value": normalized_value,
+		"description": _atomic_text(value.get("description"), ""),
+	}
+
+
+def normalize_atomic_model_payload(payload, default_name="GeneratedModel"):
+	"""Repair an atomic model JSON answer before schema validation.
+
+	Small or reasoning models occasionally omit a descriptive field such as
+	``model_description`` or use a camelCase/snake_case alias. Those omissions
+	must not discard an otherwise usable model specification, so missing fields
+	are filled with safe defaults and aliases are mapped to the canonical names
+	expected by :class:`AtomicModel`.
+	"""
+	if not isinstance(payload, dict):
+		raise ValueError(  # noqa: TRY004
+			"Atomic model payload must be a JSON object."
+		)
+
+	data = dict(payload)
+	if "specifications" not in data and isinstance(data.get("specification"), dict):
+		data["specifications"] = data["specification"]
+
+	raw_specifications = data.get("specifications")
+	if not isinstance(raw_specifications, dict):
+		raw_specifications = {
+			key: data.get(key)
+			for aliases in _ATOMIC_SPECIFICATION_ALIASES.values()
+			for key in aliases
+			if key in data
+		}
+
+	specifications = dict(raw_specifications)
+	for canonical, aliases in _ATOMIC_SPECIFICATION_ALIASES.items():
+		if specifications.get(canonical) not in (None, ""):
+			continue
+		for alias in aliases:
+			if alias != canonical and specifications.get(alias) not in (None, ""):
+				specifications[canonical] = specifications[alias]
+				break
+
+	fallback_name = _atomic_text(
+		specifications.get("model_name") or default_name,
+		"GeneratedModel",
+	).strip() or "GeneratedModel"
+	model_name = fallback_name
+
+	input_port = _atomic_int(specifications.get("input_port"), 0)
+	output_port = _atomic_int(specifications.get("output_port"), 0)
+
+	model_type = _atomic_text(specifications.get("model_type"), "Default").strip()
+	if model_type not in ("Generator", "Collector", "Default"):
+		model_type = {
+			"generator": "Generator",
+			"collector": "Collector",
+			"default": "Default",
+		}.get(model_type.lower(), "")
+	if not model_type:
+		if input_port == 0 and output_port > 0:
+			model_type = "Generator"
+		elif input_port > 0 and output_port == 0:
+			model_type = "Collector"
+		else:
+			model_type = "Default"
+
+	raw_states = specifications.get("states")
+	if not isinstance(raw_states, list):
+		raw_states = [raw_states] if raw_states else []
+	states = [
+		_atomic_state(state, f"state_{index + 1}")
+		for index, state in enumerate(raw_states)
+	]
+
+	raw_initial_state = specifications.get("initial_state")
+	if isinstance(raw_initial_state, str):
+		matched_state = next(
+			(
+				dict(state)
+				for state in states
+				if state["name"] == raw_initial_state.strip()
+			),
+			None,
+		)
+		initial_state = matched_state or _atomic_state(
+			raw_initial_state,
+			states[0]["name"] if states else "IDLE",
+		)
+	else:
+		initial_state = _atomic_state(
+			raw_initial_state,
+			states[0]["name"] if states else "IDLE",
+		)
+		for state in states:
+			if state["name"] == initial_state["name"]:
+				initial_state = dict(state)
+				break
+	if not states or not any(
+		state["name"] == initial_state["name"] for state in states
+	):
+		states.append(initial_state)
+
+	raw_properties = specifications.get("model_properties")
+	if isinstance(raw_properties, dict):
+		raw_properties = [
+			{"name": name, "value": value}
+			for name, value in raw_properties.items()
+		]
+	elif not isinstance(raw_properties, list):
+		raw_properties = []
+	model_properties = [
+		_atomic_property(item, index + 1)
+		for index, item in enumerate(raw_properties)
+	]
+
+	model_description = _atomic_text(
+		specifications.get("model_description"),
+		f"{model_name} atomic DEVSimPy model.",
+	)
+
+	normalized = {
+		"specifications": {
+			"input_port": input_port,
+			"output_port": output_port,
+			"model_name": model_name,
+			"model_type": model_type,
+			"states": states,
+			"model_description": model_description,
+			"initial_state": initial_state,
+			"model_properties": model_properties,
+		}
+	}
+
+	for canonical, default_description in _ATOMIC_FUNCTION_DEFAULTS.items():
+		raw_function = data.get(canonical)
+		if raw_function is None:
+			for alias in _ATOMIC_FUNCTION_ALIASES[canonical]:
+				if alias in data and data[alias] is not None:
+					raw_function = data[alias]
+					break
+		if isinstance(raw_function, dict):
+			description = _atomic_text(
+				raw_function.get("description"),
+				default_description,
+			)
+			parameters = _atomic_text(raw_function.get("parameters"), "")
+		elif isinstance(raw_function, str):
+			description = raw_function.strip() or default_description
+			parameters = ""
+		else:
+			description = default_description
+			parameters = ""
+		normalized[canonical] = {
+			"description": description,
+			"parameters": parameters,
+		}
+
+	return normalized
+
+
+def validate_atomic_model_payload(payload, default_name="GeneratedModel"):
+	"""Normalize ``payload`` and return a validated :class:`AtomicModel` dict."""
+	normalized = normalize_atomic_model_payload(payload, default_name=default_name)
+	return AtomicModel.model_validate(normalized).model_dump()
+
+
+def parse_atomic_model_json(raw, default_name="GeneratedModel"):
+	"""Parse a JSON answer and return a validated :class:`AtomicModel` dict."""
+	from CoupledStructure import parse_json_object
+
+	payload = parse_json_object(raw) if isinstance(raw, str) else raw
+	return validate_atomic_model_payload(payload, default_name=default_name)
+
+
 ##########################################################
 ### BASE ADAPTER CLASS
 ##########################################################
+
+
+### Canonical DEVSimPy atomic model method names. Small LLMs sometimes use
+### a descriptive alias (``outputFunction``) instead of the DEVSimPy hook name.
+MODEL_METHOD_ALIASES = {
+	"ext_transition": "extTransition",
+	"externalTransition": "extTransition",
+	"internalTransition": "intTransition",
+	"int_transition": "intTransition",
+	"outputFunction": "outputFnc",
+	"output_function": "outputFnc",
+	"time_advance": "timeAdvance",
+}
+
+### JSON field requested from the model -> DEVS method it must produce.
+MODEL_FUNCTION_METHODS = {
+	"init_function": "__init__",
+	"ext_transition": "extTransition",
+	"int_transition": "intTransition",
+	"output_function": "outputFnc",
+	"time_advance": "timeAdvance",
+}
+
+
+def _strip_leading_python_prose(text):
+	"""Return ``text`` from its first Python statement."""
+	lines = str(text or "").split("\n")
+
+	for index, line in enumerate(lines):
+		if re.match(
+			r"^[ \t]*(?:from\s+\S+\s+import|import\s+\S|class\s+\w|"
+			r"(?:async\s+)?def\s+\w|@\w)",
+			line,
+		):
+			return "\n".join(lines[index:])
+
+	return "\n".join(lines)
+
+
+def _wrap_chunk_body_in_class(text, class_name):
+	"""Wrap top-level methods in a class even when imports precede them.
+
+	Some models prepend imports and then indent the method as if it were
+	already inside the class. Wrapping the dedented method block in the
+	expected class lets the AST extractor parse that answer.
+	"""
+	lines = str(text or "").split("\n")
+
+	for index, line in enumerate(lines):
+		if re.match(r"^[ \t]*(?:@|(?:async\s+)?def\s|class\s)", line):
+			break
+	else:
+		return None
+
+	if re.match(r"^[ \t]*class\s", lines[index]):
+		return None
+
+	header = lines[:index]
+	body = textwrap.dedent("\n".join(lines[index:])).strip("\n")
+
+	if not body:
+		return None
+
+	if not str(class_name or "").isidentifier():
+		class_name = "GeneratedModel"
+
+	indented_body = "\n".join(
+		f"\t{line}" if line.strip() else "" for line in body.splitlines()
+	)
+	return "\n".join(
+		[*header, "", f"class {class_name}(DomainBehavior):", indented_body]
+	)
+
+
+def _rename_method_definition(method_code, old_name, new_name):
+	"""Rename the ``def`` declared by one extracted method source."""
+	if old_name == new_name:
+		return method_code
+
+	return re.sub(
+		r"(^[ \t]*(?:async[ \t]+)?def[ \t]+)"
+		+ re.escape(old_name)
+		+ r"(?=[ \t]*\()",
+		lambda match: match.group(1) + new_name,
+		method_code,
+		count=1,
+		flags=re.MULTILINE,
+	)
+
+
+def _extract_python_model_parts_from_tree(source, tree):
+	"""Return the parsed model parts of one candidate source."""
+	lines = source.split("\n")
+	imports = []
+	assignments = []
+	methods = []
+	class_name = ""
+	bases = []
+
+	def source_of(node):
+		start = getattr(node, "lineno", 0)
+		end = getattr(node, "end_lineno", start) or start
+		return "\n".join(lines[start - 1 : end]).strip("\n")
+
+	def add_method(node):
+		start = min(
+			[node.lineno] + [decorator.lineno for decorator in node.decorator_list]
+		)
+		end = getattr(node, "end_lineno", node.lineno) or node.lineno
+		method_code = textwrap.dedent("\n".join(lines[start - 1 : end]))
+		method_name = MODEL_METHOD_ALIASES.get(node.name, node.name)
+		method_code = _rename_method_definition(method_code, node.name, method_name)
+		methods.append((method_name, method_code))
+
+	for node in tree.body:
+		if isinstance(node, (ast.Import, ast.ImportFrom)):
+			imports.append(source_of(node))
+		elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+			assignments.append(source_of(node))
+		elif isinstance(node, ast.ClassDef):
+			if not class_name:
+				class_name = node.name
+				bases = [ast.unparse(base) for base in node.bases]
+
+			for child in node.body:
+				if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+					add_method(child)
+		elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+			add_method(node)
+
+	return imports, assignments, methods, class_name, bases
+
+
+def _extract_python_model_parts(source, class_name=None):
+	"""Return the imports, assignments, methods and class metadata of an answer.
+
+	The answer may be a complete module/class, a method indented as if it
+	were already in a class, or only one function. Several safe lexical
+	variants are attempted until one parses; parsed parts let
+	:meth:`DevsAIAdapter.generate_model_code` merge answers even when a
+	model repeats a whole (possibly partial) class on every turn.
+	"""
+	text = (
+		str(source or "")
+		.replace("\r\n", "\n")
+		.replace("\r", "\n")
+		.replace("\ufeff", "")
+		.replace("\u200b", "")
+		.strip("\n")
+	)
+
+	if not text.strip():
+		return [], [], [], "", []
+
+	try:
+		from CoupledStructure import normalize_code_indentation
+	except Exception:
+		normalize_code_indentation = None
+
+	candidates = []
+
+	def add(candidate):
+		if candidate and candidate not in candidates:
+			candidates.append(candidate)
+
+	fenced = re.search(
+		r"```[ \t]*(?:python|py)?[ \t]*\n(.*?)(?:\n[ \t]*```|```|\Z)",
+		text,
+		re.DOTALL | re.IGNORECASE,
+	)
+
+	bases = [text, textwrap.dedent(text)]
+
+	if fenced:
+		bases.insert(0, fenced.group(1))
+
+	for base in list(bases):
+		stripped = _strip_leading_python_prose(base)
+		dedented_stripped = textwrap.dedent(stripped)
+		bases.extend([stripped, dedented_stripped])
+
+	for base in bases:
+		add(base)
+
+		if normalize_code_indentation is not None:
+			normalized = normalize_code_indentation(base)
+			add(normalized)
+			add(textwrap.dedent(normalized))
+
+		wrapped = _wrap_chunk_body_in_class(base, class_name)
+		if wrapped:
+			add(wrapped)
+
+	first_valid = None
+
+	for candidate in candidates:
+		try:
+			tree = ast.parse(candidate)
+		except (SyntaxError, ValueError):
+			continue
+
+		parts = _extract_python_model_parts_from_tree(candidate, tree)
+
+		if parts[2] or parts[3] or parts[1]:
+			return parts
+
+		if first_valid is None:
+			first_valid = parts
+
+	return first_valid or ([], [], [], "", [])
 
 
 class DevsAIAdapter(ABC):
@@ -386,6 +890,22 @@ class DevsAIAdapter(ABC):
 		messages_history = [{"role": "system", "content": system_prompt}]
 
 		model_code = ""
+		imports = []
+		assignments = []
+		methods = {}
+		method_order = []
+		class_name = ""
+		bases = []
+
+		specifications = (
+			model_json.get("specifications") if isinstance(model_json, dict) else None
+		)
+		expected_name = ""
+		if isinstance(specifications, dict):
+			expected_name = str(specifications.get("model_name") or "").strip()
+
+		if expected_name and expected_name.isidentifier():
+			class_name = expected_name
 
 		json_fields_functions = [
 			"init_function",
@@ -394,6 +914,34 @@ class DevsAIAdapter(ABC):
 			"output_function",
 			"time_advance",
 		]
+
+		def merge_parsed_chunk(cleaned):
+			"""Parse one answer and merge its parts, returning what was found."""
+			nonlocal class_name, bases
+			chunk_imports, chunk_assignments, chunk_methods, name, chunk_bases = (
+				_extract_python_model_parts(cleaned, expected_name or None)
+			)
+
+			for item in chunk_imports:
+				if item and item not in imports:
+					imports.append(item)
+
+			for item in chunk_assignments:
+				if item and item not in assignments:
+					assignments.append(item)
+
+			if name and not class_name:
+				class_name = name
+
+			if chunk_bases and not bases:
+				bases = chunk_bases
+
+			for method_name, method_code in chunk_methods:
+				if method_name not in methods:
+					method_order.append(method_name)
+				methods[method_name] = method_code
+
+			return chunk_imports, chunk_assignments, chunk_methods, name
 
 		# generates a response for every function
 		for function_name in json_fields_functions:
@@ -408,6 +956,7 @@ class DevsAIAdapter(ABC):
 			Use the following guidelines :
 			{function_guidelines}
 			and {model_json[function_name]} for specific details.
+			Return only this function (its decorators and def); do not repeat the imports, class declaration or other methods.
 			"""
 
 			messages_history.append({"role": "user", "content": user_prompt})
@@ -416,21 +965,125 @@ class DevsAIAdapter(ABC):
 			)
 
 			# handle indentation and codeblock markers
-			response = self._clean_generated_chunk(response)
+			cleaned = self._clean_generated_chunk(response)
+			chunk_imports, chunk_assignments, chunk_methods, name = (
+				merge_parsed_chunk(cleaned)
+			)
 
-			if function_name != json_fields_functions[0]:
-				response = self.indent_code(response)
+			### Some models repeat the complete class (or a partial class) on
+			### every turn. Concatenation is kept as a fallback for answers
+			### that cannot be parsed, but parsed methods are assembled below.
+			if chunk_methods or name or chunk_imports or chunk_assignments:
+				response = cleaned
+			else:
+				response = cleaned
+				if function_name != json_fields_functions[0]:
+					response = self.indent_code(response)
+				model_code += f"{response}\n"
 
 			messages_history.append({"role": "assistant", "content": response})
 
-			model_code += f"{response}\n"
 			if stop_event is not None and stop_event.is_set():
 				break
 
-		# the chunks must share a single tab-based indentation
-		from CoupledStructure import normalize_code_indentation
+		### One malformed chunk must not silently remove a DEVS method from the
+		### assembled class. Ask once for each missing method before giving up.
+		missing_functions = [
+			function_name
+			for function_name in json_fields_functions
+			if MODEL_FUNCTION_METHODS[function_name] not in methods
+		]
 
-		return normalize_code_indentation(model_code)
+		for function_name in missing_functions:
+			if stop_event is not None and stop_event.is_set():
+				break
+
+			expected_method = MODEL_FUNCTION_METHODS[function_name]
+
+			if on_token is not None:
+				on_token(f"\n[{function_name}:retry]\n")
+
+			repair_prompt = f"""The previous answer for the {function_name} function could not be parsed as valid Python.
+			Return only the complete Python method '{expected_method}' (its decorators and def included) inside a single code block.
+			Do not include imports, class declaration, explanations or other methods.
+			"""
+
+			messages_history.append({"role": "user", "content": repair_prompt})
+
+			try:
+				response = self.generate_output(
+					"", "", messages_history, on_token=on_token, stop_event=stop_event
+				)
+			except Exception as error:
+				logging.warning(  # noqa: LOG015
+					"Repair request for %s failed: %s", function_name, error
+				)
+				continue
+
+			cleaned = self._clean_generated_chunk(response)
+			merge_parsed_chunk(cleaned)
+			messages_history.append({"role": "assistant", "content": cleaned})
+
+		if methods:
+			if expected_name and expected_name.isidentifier():
+				class_name = expected_name
+			elif not class_name or not str(class_name).isidentifier():
+				class_name = "GeneratedModel"
+
+			default_imports = [
+				"from DomainInterface import DomainBehavior",
+				"from DomainInterface.Object import Message",
+			]
+			future_imports = [
+				item for item in imports if item.startswith("from __future__ import")
+			]
+			other_imports = [item for item in imports if item not in future_imports]
+			ordered_imports = []
+
+			for item in [
+				*default_imports,
+				*other_imports,
+			]:
+				if item and item not in ordered_imports:
+					ordered_imports.append(item)
+
+			base_text = ", ".join(bases) if bases else "DomainBehavior"
+			sections = [*future_imports, *ordered_imports]
+			if assignments:
+				sections.append("")
+				sections.extend(assignments)
+			sections.append("")
+			sections.append("")
+			sections.append(f"class {class_name}({base_text}):")
+
+			preferred = [
+				"__init__",
+				"extTransition",
+				"intTransition",
+				"outputFnc",
+				"timeAdvance",
+				"finish",
+			]
+			ordered_methods = [name for name in preferred if name in methods] + [
+				name for name in method_order if name not in preferred
+			]
+
+			for method_name in ordered_methods:
+				method_code = methods[method_name]
+				sections.append(
+					"\n".join(
+						f"\t{line}" if line.strip() else ""
+						for line in method_code.splitlines()
+					)
+				)
+
+			model_code = "\n".join(sections)
+
+		# the chunks must share a single tab-based indentation
+		from CoupledStructure import complete_generated_atomic_code, normalize_code_indentation
+
+		model_code = normalize_code_indentation(model_code)
+		return complete_generated_atomic_code(model_code, class_name=class_name or None)
 
 	@abstractmethod
 	def generate_model_json(self, prompt, on_token=None, stop_event=None):
@@ -673,7 +1326,7 @@ class ChatGPTDevsAdapter(DevsAIAdapter):
 				content = "".join(content_parts)
 			else:
 				content = completion.choices[0].message.content
-			return AtomicModel.model_validate_json(content).model_dump()
+			return parse_atomic_model_json(content)
 		except ValueError as ve:
 			logging.exception(_("Validation error"))  # noqa: LOG015
 			raise AIRequestError(_(f"Validation error: {ve}")) from ve  # noqa: INT001
@@ -992,7 +1645,7 @@ class OllamaDevsAdapter(DevsAIAdapter):
 				content = "".join(content_parts)
 			else:
 				content = response["message"]["content"]
-			return json.loads(content)
+			return parse_atomic_model_json(content)
 		except Exception as e:
 			logging.exception(ERR_MSG)  # noqa: LOG015
 			raise AIRequestError(_(f"An error occurred while generating the output: {e}")) from e  # noqa: INT001
@@ -1274,7 +1927,7 @@ class LMStudioDevsAdapter(DevsAIAdapter):
 		try:
 			content = self._request_json_completion(messages, on_token, stop_event)
 			payload = self._extract_json_text(content)
-			return AtomicModel.model_validate_json(payload).model_dump()
+			return parse_atomic_model_json(payload)
 		except AIRequestError:
 			raise
 		except ValueError as error:

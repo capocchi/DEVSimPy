@@ -991,6 +991,42 @@ def test_sanitize_generated_code_wraps_missing_class():
 	print("OK test_sanitize_generated_code_wraps_missing_class")
 
 
+def test_sanitize_generated_code_completes_missing_devs_parts():
+	### the model omitted the base constructor call and three DEVS hooks
+	code = (
+		"from DomainInterface import DomainBehavior\n\n\n"
+		"class Clock(DomainBehavior):\n"
+		"\tdef __init__(self):\n"
+		"\t\tself.period = 5.0\n"
+		'\t\tself.initPhase("IDLE", "INFINITY")\n'
+		"\tdef extTransition(self, *args):\n"
+		"\t\treturn self.peek(0, *args)\n"
+		"\tdef outputFnc(self):\n"
+		"\t\treturn self.poke(0, None)\n"
+		"\tdef timeAdvance(self):\n"
+		"\t\treturn \"INFINITY\"\n"
+	)
+
+	fixed = cs.sanitize_generated_code(code, class_name="Clock")
+
+	assert fixed
+	compile(fixed, "Clock.py", "exec")
+	assert (
+		"\tdef __init__(self):\n\t\tDomainBehavior.__init__(self)"
+		in fixed
+	)
+	assert 'self.initPhase("IDLE", INFINITY)' in fixed
+	assert "return INFINITY" in fixed
+	assert '"INFINITY"' not in fixed
+	assert "self.peek(0" not in fixed
+	assert "self.peek(self.IPorts[0], *args)" in fixed
+	assert "self.poke(0" not in fixed
+	assert "self.poke(self.OPorts[0], None)" in fixed
+	assert fixed.count("def timeAdvance(") == 1
+	assert cs.missing_atomic_methods(fixed, "Clock") == []
+	print("OK test_sanitize_generated_code_completes_missing_devs_parts")
+
+
 def test_prepare_generated_submodel_falls_back_to_stub():
 	temp_dir = tempfile.mkdtemp()
 
@@ -1243,6 +1279,7 @@ if __name__ == "__main__":
 	test_prepare_generated_submodel_renames_ai_class()
 	test_sanitize_generated_code_repairs_llm_defects()
 	test_sanitize_generated_code_wraps_missing_class()
+	test_sanitize_generated_code_completes_missing_devs_parts()
 	test_prepare_generated_submodel_falls_back_to_stub()
 	test_prepare_copied_submodel_preserves_library_assets()
 	test_apply_rejects_non_dict()

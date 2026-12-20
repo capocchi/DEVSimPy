@@ -24,8 +24,13 @@ import socket
 import urllib.error
 import urllib.request
 
-from AIAdapter import AI_DIR, AIRequestError, AtomicModel, DevsAIAdapter
-from CoupledStructure import parse_json_object
+from AIAdapter import (
+	AI_DIR,
+	AIRequestError,
+	AtomicModel,
+	DevsAIAdapter,
+	parse_atomic_model_json,
+)
 
 _ = gettext.gettext
 
@@ -150,8 +155,8 @@ class HeadlessDevsAdapter(DevsAIAdapter):
 		reason = getattr(error, "reason", None)
 		return str(reason or error)
 
-	def _request_json(self, method, path, payload=None, timeout=None):
-		"""Send an HTTP request and return the decoded JSON body."""
+	def _open_request(self, method, path, payload=None, timeout=None):
+		"""Send an HTTP request and return the open response."""
 		url = self._url(path)
 		data = None
 
@@ -166,11 +171,10 @@ class HeadlessDevsAdapter(DevsAIAdapter):
 		)
 
 		try:
-			with urllib.request.urlopen(
+			return urllib.request.urlopen(
 				request,
 				timeout=timeout or self.REQUEST_TIMEOUT,
-			) as response:
-				body = response.read().decode("utf-8", "replace")
+			)
 		except urllib.error.HTTPError as error:
 			if error.code in (401, 403):
 				raise AIRequestError(
@@ -194,6 +198,13 @@ class HeadlessDevsAdapter(DevsAIAdapter):
 					error=self._error_detail(error),
 				)
 			) from error
+
+	def _request_json(self, method, path, payload=None, timeout=None):
+		"""Send an HTTP request and return the decoded JSON body."""
+		url = self._url(path)
+
+		with self._open_request(method, path, payload, timeout) as response:
+			body = response.read().decode("utf-8", "replace")
 
 		try:
 			return json.loads(body)
@@ -283,8 +294,221 @@ class HeadlessDevsAdapter(DevsAIAdapter):
 
 		return True
 
+	@staticmethod
+	def _stream_text_fields(message):
+		"""Return the content and reasoning texts of a message object."""
+		if not isinstance(message, dict):
+			return "", ""
+
+		content = str(message.get("content") or "")
+		reasoning = (
+			message.get("reasoning_content")
+			or message.get("reasoning")
+			or message.get("thinking")
+			or ""
+		)
+		extra = message.get("extra")
+
+		if not reasoning and isinstance(extra, dict):
+			reasoning = extra.get("reasoning_content") or ""
+
+		return content, str(reasoning or "")
+
+	def _read_openai_stream(self, response, on_token=None, stop_event=None):
+		"""Return the text of an OpenAI-compatible streamed completion."""
+		content_parts = []
+		reasoning_parts = []
+
+		while True:
+			if stop_event is not None and stop_event.is_set():
+				break
+
+			raw_line = response.readline()
+
+			if not raw_line:
+				break
+
+			line = raw_line.decode("utf-8", "replace").strip()
+
+			if not line:
+				continue
+
+			if line.startswith("data:"):
+				data = line[5:].strip()
+
+				if not data:
+					continue
+
+				if data == "[DONE]":
+					break
+
+				try:
+					chunk = json.loads(data)
+				except ValueError:
+					continue
+
+				if isinstance(chunk, dict) and chunk.get("error"):
+					raise AIRequestError(
+						_("{provider} stream error: {error}").format(
+							provider=self.provider, error=chunk.get("error")
+						)
+					)
+
+				choices = chunk.get("choices") if isinstance(chunk, dict) else None
+
+				if not choices:
+					continue
+
+				choice = choices[0] if isinstance(choices[0], dict) else {}
+				delta = choice.get("delta")
+
+				if not isinstance(delta, dict):
+					delta = choice.get("message") or {}
+
+				content, reasoning = self._stream_text_fields(delta)
+
+				if content:
+					content_parts.append(content)
+
+					if on_token is not None:
+						on_token(content)
+
+				if reasoning:
+					reasoning_parts.append(reasoning)
+
+					if on_token is not None and not content_parts:
+						on_token(reasoning)
+
+				continue
+
+			if line.startswith("{"):
+				### The server ignored ``stream`` and returned one JSON body.
+				body = line
+				rest = response.read()
+
+				if rest:
+					body += "\n" + rest.decode("utf-8", "replace")
+
+				try:
+					payload = json.loads(body)
+				except ValueError as error:
+					raise AIRequestError(
+						_("{provider} returned an invalid JSON response from {url}.").format(
+							provider=self.provider,
+							url=self._url("/chat/completions"),
+						)
+					) from error
+
+				if isinstance(payload, dict) and payload.get("error"):
+					raise AIRequestError(
+						_("{provider} stream error: {error}").format(
+							provider=self.provider, error=payload.get("error")
+						)
+					)
+
+				text = _extract_chat_content(payload)
+
+				if on_token is not None and text:
+					on_token(text)
+
+				return text
+
+		return "".join(content_parts) or "".join(reasoning_parts)
+
+	def _read_ollama_stream(self, response, on_token=None, stop_event=None):
+		"""Return the text of an Ollama streamed chat completion."""
+		content_parts = []
+		reasoning_parts = []
+		buffer = ""
+
+		while True:
+			if stop_event is not None and stop_event.is_set():
+				break
+
+			raw_line = response.readline()
+
+			if not raw_line:
+				break
+
+			line = raw_line.decode("utf-8", "replace").strip()
+
+			if not line:
+				continue
+
+			if buffer:
+				buffer += "\n" + line
+			else:
+				buffer = line
+
+			try:
+				chunk = json.loads(buffer)
+			except ValueError:
+				### A pretty-printed response can span several lines.
+				continue
+
+			buffer = ""
+
+			if isinstance(chunk, dict) and chunk.get("error"):
+				raise AIRequestError(
+					_("{provider} stream error: {error}").format(
+						provider=self.provider, error=chunk.get("error")
+					)
+				)
+
+			message = chunk.get("message") if isinstance(chunk, dict) else None
+			content, reasoning = self._stream_text_fields(message)
+
+			if content:
+				content_parts.append(content)
+
+				if on_token is not None:
+					on_token(content)
+
+			if reasoning:
+				reasoning_parts.append(reasoning)
+
+				if on_token is not None and not content_parts:
+					on_token(reasoning)
+
+			if isinstance(chunk, dict) and chunk.get("done"):
+				break
+
+		if buffer:
+			try:
+				chunk = json.loads(buffer)
+			except ValueError as error:
+				raise AIRequestError(
+					_("{provider} returned an invalid JSON response from {url}.").format(
+						provider=self.provider,
+						url=self._url("/api/chat"),
+					)
+				) from error
+
+			message = chunk.get("message") if isinstance(chunk, dict) else None
+			content, reasoning = self._stream_text_fields(message)
+
+			if content:
+				content_parts.append(content)
+
+				if on_token is not None:
+					on_token(content)
+
+			if reasoning:
+				reasoning_parts.append(reasoning)
+
+				if on_token is not None and not content_parts:
+					on_token(reasoning)
+
+		return "".join(content_parts) or "".join(reasoning_parts)
+
 	def _chat_completion(self, messages, format_schema=None, on_token=None, stop_event=None):
-		"""Send a non-streaming chat completion request and return its text."""
+		"""Send a streamed chat completion request and return its text.
+
+		Streaming keeps the HTTP connection active while a slow model (or a
+		reasoning model that thinks for minutes) produces its answer, so the
+		request no longer times out as a whole. Servers that ignore ``stream``
+		and answer with a single JSON document are supported too.
+		"""
 		if stop_event is not None and stop_event.is_set():
 			return ""
 
@@ -292,30 +516,25 @@ class HeadlessDevsAdapter(DevsAIAdapter):
 			payload = {
 				"model": self.model_name,
 				"messages": messages,
-				"stream": False,
+				"stream": True,
 			}
 			if format_schema is not None:
 				payload["format"] = format_schema
 
-			response = self._request_json("POST", "/api/chat", payload)
-			message = response.get("message") if isinstance(response, dict) else None
-			content = ""
-			if isinstance(message, dict):
-				content = str(message.get("content") or "")
+			with self._open_request("POST", "/api/chat", payload) as response:
+				content = self._read_ollama_stream(response, on_token, stop_event)
 		else:
 			payload = {
 				"model": self.model_name,
 				"messages": messages,
-				"stream": False,
+				"stream": True,
 			}
-			response = self._request_json("POST", "/chat/completions", payload)
-			content = _extract_chat_content(response)
+
+			with self._open_request("POST", "/chat/completions", payload) as response:
+				content = self._read_openai_stream(response, on_token, stop_event)
 
 		if stop_event is not None and stop_event.is_set():
 			return content
-
-		if on_token is not None and content:
-			on_token(content)
 
 		return content
 
@@ -375,8 +594,7 @@ class HeadlessDevsAdapter(DevsAIAdapter):
 				on_token=on_token,
 				stop_event=stop_event,
 			)
-			data = parse_json_object(content)
-			return AtomicModel.model_validate(data).model_dump()
+			return parse_atomic_model_json(content)
 		except AIRequestError:
 			raise
 		except Exception as error:
