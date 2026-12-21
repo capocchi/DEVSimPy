@@ -973,16 +973,26 @@ class Diagram(Savable, Structurable):
 				dial = wx.MessageDialog(
 					win,
 					_(
-						"All DEVS model has been instantiated without error.\n\nDo you want simulate?"
+						"All DEVS models have been instantiated without error.\n\n"
+						"Yes: simulate the diagram\n"
+						"No: open the checker to run the experimental-frame deep check\n"
+						"Cancel: close"
 					),
 					_("Error Manager"),
-					wx.YES_NO | wx.YES_DEFAULT | wx.ICON_QUESTION,
+					wx.YES_NO | wx.CANCEL | wx.ICON_QUESTION,
 				)
 
-				if dial.ShowModal() == wx.ID_YES:
+				answer = dial.ShowModal()
+				dial.Destroy()
+
+				if answer == wx.ID_YES:
 					self.OnSimulation(event)
+				elif answer == wx.ID_NO:
+					frame = CheckerGUI.CheckerGUI(win, _("DEVS Model Checking"), {})
+					frame.SetDiagram(self)
+					frame.Show()
 			else:
-				frame = CheckerGUI.CheckerGUI(win, _("DEVS Model Checking"), self.DoCheck())
+				frame = CheckerGUI.CheckerGUI(win, _("DEVS Model Checking"), D)
 				frame.SetDiagram(self)
 				frame.Show()
 

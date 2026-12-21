@@ -466,6 +466,519 @@ def _rename_class(code, old_name, new_name):
 	)
 
 
+### Methods every generated atomic DEVSimPy model must provide
+REQUIRED_ATOMIC_METHODS = (
+	"__init__",
+	"extTransition",
+	"intTransition",
+	"outputFnc",
+	"timeAdvance",
+)
+
+### Safe defaults used when the AI omitted one of the DEVS hooks
+DEFAULT_ATOMIC_METHODS = {
+	"__init__": (
+		"def __init__(self):",
+		"\tDomainBehavior.__init__(self)",
+		'\tself.initPhase("IDLE", INFINITY)',
+	),
+	"extTransition": (
+		'@transition("external")',
+		"def extTransition(self, *args):",
+		"\treturn self.getState()",
+	),
+	"intTransition": (
+		'@transition("internal")',
+		"def intTransition(self):",
+		"\treturn self.getState()",
+	),
+	"outputFnc": (
+		'@handler("output")',
+		"def outputFnc(self):",
+		"\treturn {}",
+	),
+	"timeAdvance": (
+		'@handler("time_advance")',
+		"def timeAdvance(self):",
+		"\treturn self.getSigma()",
+	),
+}
+
+
+def _base_name(base):
+	"""Return the simple name of a class base expression when available."""
+	if isinstance(base, ast.Name):
+		return base.id
+	if isinstance(base, ast.Attribute):
+		return base.attr
+	return ""
+
+
+def _class_inherits_domain_behavior(class_node):
+	"""Return True when ``class_node`` directly inherits DomainBehavior."""
+	return any(
+		_base_name(base) == "DomainBehavior" for base in class_node.bases
+	)
+
+
+def _method_calls_base_init(method_node, class_node):
+	"""Return True when ``method_node`` already calls its base constructor."""
+	base_names = {
+		_base_name(base) for base in class_node.bases if _base_name(base)
+	}
+
+	for child in ast.walk(method_node):
+		if not isinstance(child, ast.Call):
+			continue
+
+		func = child.func
+		if not isinstance(func, ast.Attribute) or func.attr != "__init__":
+			continue
+
+		value = func.value
+		if (
+			isinstance(value, ast.Call)
+			and isinstance(value.func, ast.Name)
+			and value.func.id == "super"
+		):
+			return True
+
+		if isinstance(value, ast.Name) and (
+			value.id == "super" or value.id in base_names
+		):
+			return True
+
+		if isinstance(value, ast.Attribute) and value.attr in base_names:
+			return True
+
+	return False
+
+
+def _base_init_call(class_node):
+	"""Return the statement that initializes the base class."""
+	for base in class_node.bases:
+		name = _base_name(base)
+		if isinstance(base, ast.Name) and name and name != "object":
+			return f"{name}.__init__(self)"
+	return "super().__init__()"
+
+
+def _expand_single_line_class(code, class_name=None):
+	"""Expand ``class X(Base): pass`` into a regular indented class block."""
+	try:
+		tree = ast.parse(code)
+	except (SyntaxError, ValueError, TypeError):
+		return code
+
+	class_node = None
+	for node in tree.body:
+		if isinstance(node, ast.ClassDef) and (
+			class_name is None or node.name == class_name
+		):
+			class_node = node
+			break
+
+	if class_node is None or not class_node.body:
+		return code
+
+	if class_node.body[0].lineno != class_node.lineno:
+		return code
+
+	lines = code.split("\n")
+	index = class_node.lineno - 1
+	line = lines[index]
+	colon = line.find(":")
+	if colon < 0:
+		return code
+
+	suite = line[colon + 1 :].strip()
+	if not suite:
+		return code
+
+	lines[index] = line[: colon + 1]
+	lines.insert(index + 1, f"\t{suite}")
+	return "\n".join(lines)
+
+
+def _ensure_python_import(code, name, import_line):
+	"""Add ``import_line`` when ``name`` is used but not imported."""
+	try:
+		tree = ast.parse(code)
+	except (SyntaxError, ValueError, TypeError):
+		return code
+
+	for node in ast.walk(tree):
+		if isinstance(node, ast.Import):
+			for alias in node.names:
+				if (alias.asname or alias.name) == name:
+					return code
+				if alias.asname and alias.name.endswith(f".{name}"):
+					return code
+		elif isinstance(node, ast.ImportFrom):
+			for alias in node.names:
+				if (alias.asname or alias.name) == name:
+					return code
+
+	lines = code.split("\n")
+	insert_at = 0
+	for index, line in enumerate(lines):
+		if line.strip().startswith("from __future__ import"):
+			insert_at = index + 1
+	lines.insert(insert_at, import_line)
+	return "\n".join(lines)
+
+
+def _ensure_base_initialization(code, class_node):
+	"""Make sure ``__init__`` calls the DEVSimPy base constructor."""
+	init_node = None
+	for child in class_node.body:
+		if isinstance(child, ast.FunctionDef) and child.name == "__init__":
+			init_node = child
+			break
+
+	if init_node is None or _method_calls_base_init(init_node, class_node):
+		return code
+
+	lines = code.split("\n")
+	def_index = init_node.lineno - 1
+	def_line = lines[def_index]
+	def_indent = def_line[: len(def_line) - len(def_line.lstrip(" \t"))]
+	call = _base_init_call(class_node)
+
+	body = init_node.body
+	if body and getattr(body[0], "lineno", 0) == init_node.lineno:
+		colon = def_line.find(":")
+		if colon >= 0:
+			suite = def_line[colon + 1 :].strip()
+			if suite:
+				lines[def_index] = def_line[: colon + 1]
+				lines.insert(def_index + 1, f"{def_indent}\t{call}")
+				lines.insert(def_index + 2, f"{def_indent}\t{suite}")
+				return "\n".join(lines)
+		return code
+
+	insert_index = None
+	insert_indent = None
+	first_index = 0
+
+	if (
+		body
+		and isinstance(body[0], ast.Expr)
+		and isinstance(getattr(body[0], "value", None), ast.Constant)
+		and isinstance(body[0].value.value, str)
+	):
+		first_index = 1
+
+	if first_index < len(body):
+		target = body[first_index]
+		insert_index = target.lineno - 1
+		body_line = lines[insert_index]
+		insert_indent = body_line[
+			: len(body_line) - len(body_line.lstrip(" \t"))
+		]
+	elif body:
+		target = body[-1]
+		insert_index = getattr(target, "end_lineno", target.lineno) or target.lineno
+		target_line = lines[target.lineno - 1]
+		insert_indent = target_line[
+			: len(target_line) - len(target_line.lstrip(" \t"))
+		]
+
+	if insert_index is None:
+		insert_index = init_node.end_lineno or init_node.lineno
+
+	if not insert_indent:
+		insert_indent = f"{def_indent}\t"
+
+	lines.insert(insert_index, f"{insert_indent}{call}")
+	return "\n".join(lines)
+
+
+def _normalize_peek_poke_port_arguments(code):
+	"""Use port objects instead of integer indices in peek/poke calls.
+
+	DEVSimPy's ``peek``/``poke`` helpers expect entries from ``IPorts`` and
+	``OPorts``. Small models sometimes write ``self.peek(0, *args)``; left
+	as-is, the model compiles and loads but fails at simulation time.
+	"""
+	code = re.sub(
+		r"(\bself\.peek\(\s*)(\d+)(\s*(?:,|\)))",
+		lambda match: (
+			f"{match.group(1)}self.IPorts[{match.group(2)}]{match.group(3)}"
+		),
+		code,
+	)
+	return re.sub(
+		r"(\bself\.poke\(\s*)(\d+)(\s*(?:,|\)))",
+		lambda match: (
+			f"{match.group(1)}self.OPorts[{match.group(2)}]{match.group(3)}"
+		),
+		code,
+	)
+
+
+def _ast_node_offset(code, node, end=False):
+	"""Return the character offset of an AST node in ``code``."""
+	lineno = node.end_lineno if end else node.lineno
+	column = node.end_col_offset if end else node.col_offset
+	if not lineno:
+		return None
+	lines = code.splitlines(keepends=True)
+	prefix = "".join(lines[: lineno - 1])
+	line = lines[lineno - 1]
+	### ast column offsets are UTF-8 byte offsets
+	line_prefix = line.encode("utf-8")[:column].decode("utf-8", "ignore")
+	return len(prefix) + len(line_prefix)
+
+
+def _replace_ast_spans(code, replacements):
+	"""Replace ``(start, end)`` spans of ``code`` from right to left."""
+	for start, end, replacement in sorted(replacements, reverse=True):
+		code = f"{code[:start]}{replacement}{code[end:]}"
+	return code
+
+
+def _is_infinity_literal(node):
+	"""Return True for a quoted ``INFINITY`` literal used as a delay."""
+	if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+		return False
+	return node.value.strip().upper() in ("INFINITY", "+INFINITY", "SELF.INFINITY")
+
+
+def _normalize_quoted_infinity(code):
+	"""Replace quoted ``INFINITY`` delay arguments by the built-in constant.
+
+	LLMs sometimes emit ``self.initPhase("Red", "INFINITY")`` although the
+	delay must be the numeric ``INFINITY`` constant. Other string literals
+	(message payloads, comments, docstrings) are left untouched.
+	"""
+	try:
+		tree = ast.parse(code)
+	except (SyntaxError, ValueError, TypeError):
+		return code
+
+	replacements = []
+
+	for node in ast.walk(tree):
+		if isinstance(node, ast.Call):
+			function = node.func
+			name = None
+			if isinstance(function, ast.Attribute):
+				name = function.attr
+			elif isinstance(function, ast.Name):
+				name = function.id
+			if name not in ("initPhase", "holdIn"):
+				continue
+
+			delay_nodes = []
+			if len(node.args) >= 2:
+				delay_nodes.append(node.args[1])
+			for keyword in node.keywords:
+				if keyword.arg == "sigma":
+					delay_nodes.append(keyword.value)
+
+			for delay in delay_nodes:
+				if _is_infinity_literal(delay):
+					start = _ast_node_offset(code, delay)
+					end = _ast_node_offset(code, delay, end=True)
+					if start is not None and end is not None:
+						replacements.append((start, end, "INFINITY"))
+
+		if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and (
+			node.name == "timeAdvance"
+		):
+			for child in ast.walk(node):
+				if (
+					isinstance(child, ast.Return)
+					and _is_infinity_literal(child.value)
+				):
+					start = _ast_node_offset(code, child.value)
+					end = _ast_node_offset(code, child.value, end=True)
+					if start is not None and end is not None:
+						replacements.append((start, end, "INFINITY"))
+
+	if not replacements:
+		return code
+
+	return _replace_ast_spans(code, replacements)
+
+
+def missing_atomic_methods(code, class_name=None):
+	"""Return the required DEVS hooks missing from a generated atomic model."""
+	try:
+		tree = ast.parse(code)
+	except (SyntaxError, ValueError, TypeError):
+		return list(REQUIRED_ATOMIC_METHODS)
+
+	classes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
+	if not classes:
+		return list(REQUIRED_ATOMIC_METHODS)
+
+	class_node = next(
+		(node for node in classes if node.name == class_name),
+		classes[0],
+	)
+	names = {
+		child.name
+		for child in class_node.body
+		if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+	}
+	return [name for name in REQUIRED_ATOMIC_METHODS if name not in names]
+
+
+def complete_generated_atomic_code(code, class_name=None):
+	"""Repair a generated atomic DEVSimPy source without replacing it.
+
+	The repair is intentionally deterministic and limited to safe fixes:
+	normalizing indentation, adding the missing DomainBehavior/Message
+	imports, expanding a single-line class, ensuring ``__init__`` calls the
+	base constructor, using port objects in peek/poke calls, replacing quoted
+	``INFINITY`` delays by the constant, and filling missing DEVS hooks with
+	inert defaults. Other generated method bodies are never rewritten.
+	"""
+	if not code:
+		return code
+
+	repaired = normalize_code_indentation(code)
+	repaired = _expand_single_line_class(repaired, class_name=class_name)
+
+	try:
+		tree = ast.parse(repaired)
+	except (SyntaxError, ValueError, TypeError):
+		return repaired
+
+	classes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
+	if not classes:
+		return repaired
+
+	class_node = next(
+		(node for node in classes if node.name == class_name),
+		classes[0],
+	)
+	if not _class_inherits_domain_behavior(class_node):
+		return repaired
+
+	repaired = _ensure_python_import(
+		repaired,
+		"DomainBehavior",
+		"from DomainInterface import DomainBehavior",
+	)
+
+	uses_message = any(
+		isinstance(node, ast.Name) and node.id == "Message"
+		for node in ast.walk(tree)
+	)
+	if uses_message:
+		repaired = _ensure_python_import(
+			repaired,
+			"Message",
+			"from DomainInterface.Object import Message",
+		)
+
+	try:
+		tree = ast.parse(repaired)
+		class_node = next(
+			(
+				node
+				for node in tree.body
+				if isinstance(node, ast.ClassDef)
+				and node.name == class_node.name
+			),
+			next(
+				(node for node in tree.body if isinstance(node, ast.ClassDef)),
+				None,
+			),
+		)
+	except (SyntaxError, ValueError, TypeError):
+		return repaired
+
+	if class_node is None:
+		return repaired
+
+	repaired = _ensure_base_initialization(repaired, class_node)
+
+	try:
+		tree = ast.parse(repaired)
+		class_node = next(
+			(
+				node
+				for node in tree.body
+				if isinstance(node, ast.ClassDef)
+				and node.name == class_node.name
+			),
+			next(
+				(node for node in tree.body if isinstance(node, ast.ClassDef)),
+				None,
+			),
+		)
+	except (SyntaxError, ValueError, TypeError):
+		return repaired
+
+	if class_node is None:
+		return repaired
+
+	repaired = _normalize_peek_poke_port_arguments(repaired)
+	repaired = _normalize_quoted_infinity(repaired)
+
+	try:
+		tree = ast.parse(repaired)
+		class_node = next(
+			(
+				node
+				for node in tree.body
+				if isinstance(node, ast.ClassDef)
+				and node.name == class_node.name
+			),
+			next(
+				(node for node in tree.body if isinstance(node, ast.ClassDef)),
+				None,
+			),
+		)
+	except (SyntaxError, ValueError, TypeError):
+		return repaired
+
+	if class_node is None:
+		return repaired
+
+	missing = missing_atomic_methods(repaired, class_name=class_node.name)
+	if not missing:
+		return repaired
+
+	lines = repaired.split("\n")
+	method_indent = ""
+	for child in class_node.body:
+		if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+			def_line = lines[child.lineno - 1]
+			method_indent = def_line[
+				: len(def_line) - len(def_line.lstrip(" \t"))
+			]
+			break
+
+	if not method_indent:
+		for child in class_node.body:
+			body_line = lines[child.lineno - 1]
+			indent = body_line[: len(body_line) - len(body_line.lstrip(" \t"))]
+			if indent:
+				method_indent = indent
+				break
+
+	if not method_indent:
+		method_indent = "\t"
+
+	insert_index = getattr(class_node, "end_lineno", None) or class_node.lineno
+	new_lines = []
+
+	for method_name in missing:
+		new_lines.append("")
+		for raw_line in DEFAULT_ATOMIC_METHODS[method_name]:
+			new_lines.append(
+				f"{method_indent}{raw_line}" if raw_line else ""
+			)
+
+	lines[insert_index:insert_index] = new_lines
+	return "\n".join(lines)
+
+
 ### a Markdown fence opened anywhere, with or without a language tag
 CODE_FENCE_PATTERN = re.compile(
 	r"```[ \t]*(?:python|py)?[ \t]*\n(.*?)(?:\n[ \t]*```|```|\Z)",
@@ -677,8 +1190,15 @@ def sanitize_generated_code(code, class_name=None):
 		if _class_name_from_code(candidate) is None:
 			continue
 
+		completed = complete_generated_atomic_code(candidate, class_name=class_name)
+
+		try:
+			compile(completed, "<generated>", "exec")
+		except (SyntaxError, ValueError, TypeError):
+			continue
+
 		### generated archives keep the usual trailing newline of a Python file
-		return candidate if candidate.endswith("\n") else f"{candidate}\n"
+		return completed if completed.endswith("\n") else f"{completed}\n"
 
 	return ""
 
@@ -871,6 +1391,9 @@ def generate_submodel_code(
 		specifications["model_name"] = generated_submodel_class_name(
 			submodel.get("label") or "Submodel"
 		)
+		### port counts in the structure are authoritative for the submodel
+		specifications["input_port"] = _as_int(submodel.get("inputs", 1), 1)
+		specifications["output_port"] = _as_int(submodel.get("outputs", 1), 1)
 
 	code = adapter.generate_model_code(
 		model_json,
@@ -1642,6 +2165,11 @@ def normalize_coupled_structure(
 			"y": y,
 		}
 
+		raw_args = raw_submodel.get("args")
+
+		if isinstance(raw_args, dict) and raw_args:
+			submodel["args"] = dict(raw_args)
+
 		if generate_mode == "copy":
 			submodel.update(
 				{
@@ -2051,6 +2579,14 @@ def _create_submodel(submodel):
 		raise CoupledStructureError(
 			f"Could not create submodel '{label}' from {python_path}."
 		)
+
+	raw_args = submodel.get("args")
+
+	if isinstance(raw_args, dict) and raw_args:
+		if not isinstance(getattr(block, "args", None), dict):
+			block.args = {}
+
+		block.args.update(raw_args)
 
 	return block
 

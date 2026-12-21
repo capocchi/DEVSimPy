@@ -176,6 +176,7 @@ def simulator_factory(
 			self.snapshot_ready = threading.Event()
 			self.snapshot_data = None
 			self.snapshot_error = None
+			self.simulation_error = None
 
 			# self.deamon = True
 
@@ -238,6 +239,7 @@ def simulator_factory(
 					###for traceback
 					etype = msg[0]
 					evalue = msg[1]
+					self.simulation_error = evalue
 					etb = traceback.extract_tb(msg[2])
 					sys.stderr.write("Error in routine: your routine here\n")
 					sys.stderr.write("Error Type: " + str(etype) + "\n")

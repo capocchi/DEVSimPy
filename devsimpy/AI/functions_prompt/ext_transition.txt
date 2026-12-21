@@ -1,7 +1,7 @@
 Generate only the atomic `extTransition(self, *args)` method body/code requested. DEVSimPy can select PyDEVS or a PyPDEVS-compatible kernel, so preserve the `*args` signature.
 
 When the model has inputs:
-- Iterate over `self.IPorts` (or only the explicitly identified port) and read each input with `message = self.peek(port, *args)`.
+- Iterate over `self.IPorts` and read each input with `message = self.peek(port, *args)`, or pass the port object explicitly: `message = self.peek(self.IPorts[0], *args)`. Never pass an integer index such as `0` to `peek` or `poke`; both methods expect the port object (`self.IPorts[i]` or `self.OPorts[i]`).
 - Check `message is not None`; an external event can contain no message on some ports.
 - Read payloads with `self.getMsgValue(message)`. Use `self.getMsgTime(message)` only when message time is relevant. Do not assume the message is always a raw tuple or always a Message object; DomainBehavior adapts the active kernel.
 - Apply the requested behavior and update state with `self.holdIn(phase, sigma)`, `self.passivate()`, or the relevant DomainBehavior helper. Do not call initPhase here.

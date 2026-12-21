@@ -113,6 +113,10 @@ def makeSimulation(
 					print(f"Error in the simulation loop : {e}")
 					break
 
+			if getattr(thread, "simulation_error", None) is not None:
+				json_report["summary"] += " *** EXCEPTION raised in simulation ***"
+				json_report["success"] = False
+
 			if interactionManager != None:
 				interactionManager.stop()
 				interactionManager.join()
@@ -155,7 +159,7 @@ def makeSimulation(
 	#     with open(os.path.join('logs',simu_name+'.report'), 'w') as f:
 	#             f.write(json.dumps(json_report))
 
-	return True
+	return json_report["success"]
 
 
 class runSimulation:

@@ -26,8 +26,13 @@
 #   - list the supported providers and their active API URL (-ai_providers);
 #   - persist the selection in the user configuration (-ai_save);
 #   - generate a coupled .dsp model from a prompt (-ai_create), with
-#     structure-only generation (-ai_structure_only) and optional simulation
-#     of the generated model (-ai_test).
+#     structure-only generation (-ai_structure_only), the Experimental Frame
+#     included and wired (-with_ef) and optional simulation of the generated
+#     model (-ai_test);
+#   - generate a System Entity Structure (SES) JSON file with
+#     -ai_create_ses PROMPT [-ai_ontology ONTOLOGY] (OUTPUT.json is created
+#     or overwritten), and use an SES JSON file or a model archive to guide
+#     coupled model generation (-ai_ses SES with -ai_create).
 #
 # Examples:
 #   python devsimpy-nogui.py -ai_providers
@@ -830,20 +835,176 @@ class AITrace:
 			stream.write(f"[{timestamp}] {text}\n")
 
 
+def ai_output_stem(output_file):
+	"""Return the model stem of an AI output path.
+
+	A ``.ses.json`` suffix is ignored so ``traffic.ses.json`` uses the
+	``traffic`` model name, like ``traffic.dsp``.
+	"""
+	basename = os.path.basename(str(output_file))
+	lower = basename.lower()
+
+	if lower.endswith(".ses.json"):
+		return basename[: -len(".ses.json")]
+
+	return os.path.splitext(basename)[0]
+
+
 def resolve_ai_output_path(output_file):
-	"""Return ``(run_directory, dsp_path)`` for an AI generated model.
+	"""Return ``(run_directory, output_path)`` for an AI generated file.
 
 	A bare ``traffic.dsp`` is written to ``ai_generated/traffic/traffic.dsp``.
 	An explicit path such as ``custom/path/traffic.dsp`` keeps its directory.
+	The same layout is used for a generated SES JSON file; a bare
+	``traffic.ses.json`` is written to
+	``ai_generated/traffic/traffic.ses.json``.
 	"""
 	normalized = os.path.normpath(str(output_file))
 	directory, basename = os.path.split(normalized)
 
 	if not directory:
-		stem = os.path.splitext(basename)[0]
+		stem = ai_output_stem(basename)
 		directory = os.path.join("ai_generated", stem)
 
 	return directory, os.path.join(directory, basename)
+
+
+def write_ai_ses_file(ses, path):
+	"""Write the normalized SES JSON to ``path`` atomically."""
+	path = str(path)
+	directory = os.path.dirname(os.path.abspath(path))
+
+	if directory:
+		os.makedirs(directory, exist_ok=True)
+
+	temporary = f"{path}.tmp"
+
+	try:
+		with open(temporary, "w", encoding="utf-8", newline="\n") as stream:
+			json.dump(ses, stream, indent=2, ensure_ascii=False)
+			stream.write("\n")
+
+		os.replace(temporary, path)
+	finally:
+		if os.path.exists(temporary):
+			try:
+				os.remove(temporary)
+			except OSError:
+				pass
+
+	return path
+
+
+def load_ai_ontology_file(path):
+	"""Return ``(path, extracted_text)`` for the ontology ``path``."""
+	path = str(path or "").strip()
+
+	if not path:
+		return "", ""
+
+	if not os.path.isfile(path):
+		raise ValueError(
+			_("Ontology file '{path}' does not exist.").format(path=path)
+		)
+
+	try:
+		from plugins import ses_generator
+
+		text = ses_generator.extract_ontology_text(path)
+	except OSError as error:
+		raise ValueError(
+			_("Ontology file '{path}' cannot be read: {error}").format(
+				path=path, error=error
+			)
+		) from error
+	except Exception as error:
+		raise ValueError(str(error)) from error
+
+	if not str(text or "").strip():
+		raise ValueError(
+			_("Ontology file '{path}' is empty.").format(path=path)
+		)
+
+	return path, text
+
+
+def load_ai_ses_file(path):
+	"""Load and normalize an SES from a JSON file or a model archive.
+
+	Returns:
+		tuple: ``(normalized_ses, metadata)`` where ``metadata`` is the
+			payload stored in an archive or JSON payload file, or None.
+	"""
+	path = str(path or "").strip()
+
+	if not path:
+		raise ValueError(_("No SES file was provided."))
+
+	if not os.path.isfile(path):
+		raise ValueError(_("SES file '{path}' does not exist.").format(path=path))
+
+	def ses_generator_module():
+		from plugins import ses_generator
+
+		return ses_generator
+
+	try:
+		ses_module = ses_generator_module()
+	except Exception as error:
+		raise ValueError(str(error)) from error
+
+	metadata = None
+
+	if path.lower().endswith((".cmd", ".amd")):
+		payload = ses_module.read_ses(path)
+
+		if not isinstance(payload, dict) or not isinstance(payload.get("ses"), dict):
+			raise ValueError(
+				_(
+					"The model archive '{path}' does not contain a readable "
+					"SES (ses.json)."
+				).format(path=path)
+			)
+
+		data = payload["ses"]
+		metadata = payload
+	else:
+		try:
+			with open(path, encoding="utf-8") as stream:
+				raw = stream.read()
+		except OSError as error:
+			raise ValueError(
+				_("SES file '{path}' cannot be read: {error}").format(
+					path=path, error=error
+				)
+			) from error
+
+		try:
+			data = json.loads(raw)
+		except ValueError as error:
+			raise ValueError(
+				_("SES file '{path}' is not valid JSON: {error}").format(
+					path=path, error=error
+				)
+			) from error
+
+		if isinstance(data, dict) and isinstance(data.get("ses"), dict):
+			metadata = data
+			data = data["ses"]
+
+	if not isinstance(data, dict):
+		raise ValueError(  # noqa: TRY004
+			_("SES file '{path}' does not contain a JSON object.").format(path=path)
+		)
+
+	try:
+		ses = ses_module.normalize_ses(data)
+	except Exception as error:
+		raise ValueError(
+			_("SES file '{path}' is invalid: {error}").format(path=path, error=error)
+		) from error
+
+	return ses, metadata
 
 
 def _ai_submodel_list(structure):
@@ -1012,101 +1173,59 @@ def apply_ai_generation_settings(args):
 	return provider, model, api_url, api_key, stored_key
 
 
-def run_ai_generation(args):
-	"""Generate a coupled ``.dsp`` model and optionally simulate it."""
-	prompt = str(args.ai_create or "").strip()
-	run_dir, output_path = resolve_ai_output_path(args.filename)
-
+def _run_ai_ses_generation(args, trace, adapter, prompt, model_name, output_path):
+	"""Generate an SES JSON file and return the CLI exit code."""
 	try:
-		provider, model, api_url, api_key, stored_key = (
-			apply_ai_generation_settings(args)
+		from plugins import ses_generator
+
+		ontology_path = ""
+		ontology_text = ""
+
+		if args.ai_ontology:
+			ontology_path, ontology_text = load_ai_ontology_file(args.ai_ontology)
+			trace.write(
+				f"Ontology extracted: {ontology_path} "
+				f"({len(ontology_text)} character(s))"
+			)
+		else:
+			trace.write("No ontology provided.")
+
+		trace.write("Generating System Entity Structure...")
+		ses = ses_generator.generate_ses(
+			adapter,
+			prompt,
+			ontology_text=ontology_text,
+			model_name=model_name,
 		)
-	except Exception as error:
-		secrets = [
-			str(_ai_params().get("CHATGPT_API_KEY", "") or "").strip(),
-			str(args.ai_api_key or "").strip(),
-		]
-		detail = _redact_text(f"{error}", secrets)
-
-		try:
-			os.makedirs(run_dir, exist_ok=True)
-			trace = AITrace(os.path.join(run_dir, "log.md"), secrets=secrets)
-			trace.start("AI coupled model generation")
-			trace.write(f"AI configuration failed: {detail}")
-		except OSError:
-			pass
-
-		sys.stderr.write(_("ERROR: {error}\n").format(error=detail))
-		return 1
-
-	secrets = [stored_key]
-	model_name = os.path.splitext(os.path.basename(output_path))[0]
-
-	duration = None
-
-	if args.ai_test:
-		try:
-			duration = parse_ai_test_duration(args.simulation_time)
-		except ValueError as error:
-			sys.stderr.write(_("ERROR: {error}\n").format(error=error))
-			return 1
-
-	sys.stdout.write(f"AI provider: {provider}\n")
-	sys.stdout.write(f"AI model: {model}\n")
-	sys.stdout.flush()
-
-	try:
-		os.makedirs(run_dir, exist_ok=True)
-	except OSError as error:
-		sys.stderr.write(_("ERROR: {error}\n").format(error=error))
-		return 1
-
-	trace = AITrace(os.path.join(run_dir, "log.md"), secrets=secrets)
-
-	try:
-		trace.start("AI coupled model generation")
-		trace.write(f"AI provider: {provider}")
-		trace.write(f"AI model: {model}")
-		trace.write(f"Prompt: {prompt}")
-		trace.write(f"Output file: {output_path}")
+		stats = ses_generator.ses_statistics(ses)
 		trace.write(
-			"Mode: structure only"
-			if args.ai_structure_only
-			else "Mode: full generation"
+			f"SES generated: {stats['entities']} entities, "
+			f"{stats['aspects']} aspect(s), "
+			f"{stats['multi_aspects']} multiple-aspect(s), "
+			f"{stats['specializations']} specialization(s)."
 		)
-	except OSError as error:
-		sys.stderr.write(_("ERROR: {error}\n").format(error=error))
-		return 1
-
-	try:
-		from AIHeadlessAdapter import HeadlessDevsAdapter
-
-		adapter = HeadlessDevsAdapter(
-			provider,
-			model_name=model,
-			api_url=api_url,
-			api_key=api_key,
-		)
+		write_ai_ses_file(ses, output_path)
+		trace.write(f"Generated SES: {output_path}")
 	except Exception as error:
-		detail = _redact_text(f"{error}", secrets)
-		trace.write(f"AI adapter initialization failed: {detail}")
-		sys.stderr.write(_("ERROR: {error}\n").format(error=detail))
-		return 1
-
-	### Preflight runs before generation: an unreachable or misconfigured
-	### provider must never leave a generated .dsp behind.
-	try:
-		adapter.ensure_ready()
-	except Exception as error:
-		detail = _redact_text(f"{error}", secrets)
-		trace.write(f"AI preflight failed: {detail}")
+		detail = f"{type(error).__name__}: {error}"
+		trace.write(f"Generation failed: {detail}")
+		trace.write(traceback.format_exc())
 		sys.stderr.write(
-			_("ERROR: AI preflight failed: {error}\n").format(error=detail)
+			_("ERROR: AI SES generation failed: {error}\n").format(
+				error=trace.redact(detail)
+			)
 		)
 		return 1
 
-	trace.write("AI preflight: OK")
+	sys.stdout.write(_("Generated SES: {path}\n").format(path=output_path))
+	sys.stdout.flush()
+	return 0
 
+
+def _run_ai_coupled_generation(
+	args, trace, adapter, prompt, model_name, output_path, run_dir, duration
+):
+	"""Generate a coupled model (optionally from an SES) and return the exit code."""
 	try:
 		from CoupledStructure import (
 			build_model_catalog,
@@ -1115,28 +1234,148 @@ def run_ai_generation(args):
 			write_coupled_model,
 		)
 
+		ses_module = None
+		ses_used = None
+		ontology_path = ""
+		ontology_text = ""
+		ses_file_path = ""
 		catalog = build_model_catalog()
 		trace.write(f"Model catalog: {len(catalog)} model(s)")
-		trace.write("Generating coupled model structure...")
-		raw_structure = adapter.generate_coupled_model_json(
-			prompt,
-			catalog=catalog,
-			model_name=model_name,
-			generate_atomic_code=not args.ai_structure_only,
-		)
-		trace.write("Coupled model structure received.")
-		structure = parse_json_object(raw_structure)
+		with_ef = bool(getattr(args, "with_ef", False))
 
-		if args.ai_structure_only:
-			structure = disable_ai_submodel_generation(structure, trace)
-		else:
-			structure = generate_ai_submodel_codes(
-				structure,
-				model_name,
-				adapter,
-				catalog,
-				trace=trace,
+		if args.ai_ses:
+			from plugins import ses_generator
+
+			ses_module = ses_generator
+			ses_used, metadata = load_ai_ses_file(args.ai_ses)
+
+			if isinstance(metadata, dict):
+				ontology = metadata.get("ontology")
+
+				if isinstance(ontology, dict):
+					ontology_path = str(ontology.get("path") or "")
+					ontology_text = str(ontology.get("text") or "")
+
+			stats = ses_module.ses_statistics(ses_used)
+			trace.write(
+				f"SES loaded from {args.ai_ses}: {stats['entities']} entities, "
+				f"{stats['aspects']} aspect(s), "
+				f"{stats['specializations']} specialization(s)."
 			)
+
+			if with_ef:
+				had_frame = ses_module.experimental_frame_present(ses_used)
+				ses_used = ses_module.ensure_experimental_frame(ses_used)
+				trace.write(
+					"Experimental Frame included in the SES."
+					if not had_frame
+					else "Experimental Frame already present in the SES."
+				)
+		elif args.ai_ontology:
+			from plugins import ses_generator
+
+			ses_module = ses_generator
+			ontology_path, ontology_text = load_ai_ontology_file(args.ai_ontology)
+			trace.write(
+				f"Ontology extracted: {ontology_path} "
+				f"({len(ontology_text)} character(s))"
+			)
+			trace.write("Generating System Entity Structure from the ontology...")
+			ses_used = ses_module.generate_ses(
+				adapter,
+				prompt,
+				ontology_text=ontology_text,
+				model_name=model_name,
+				experimental_frame=with_ef,
+			)
+			stats = ses_module.ses_statistics(ses_used)
+			trace.write(
+				f"SES generated: {stats['entities']} entities, "
+				f"{stats['aspects']} aspect(s), "
+				f"{stats['specializations']} specialization(s)."
+			)
+
+			if with_ef:
+				trace.write("Experimental Frame included in the generated SES.")
+
+			ses_file_path = os.path.join(run_dir, f"{model_name}.ses.json")
+			write_ai_ses_file(ses_used, ses_file_path)
+			trace.write(f"SES file: {ses_file_path}")
+
+		if ses_used is not None:
+			trace.write("Generating coupled model structure from the SES...")
+			structure = ses_module.generate_coupled_structure(
+				adapter,
+				prompt,
+				ses_used,
+				catalog=catalog,
+				model_name=model_name,
+				generate_atomic_code=not args.ai_structure_only,
+			)
+			trace.write("Coupled model structure received.")
+
+			if ses_module.experimental_frame_present(ses_used):
+				trace.write(
+					"Experimental Frame wiring added: Generator -> system inputs, "
+					"system outputs -> Acceptor, Generator/Acceptor -> Transducer."
+				)
+
+			if args.ai_structure_only:
+				structure = disable_ai_submodel_generation(structure, trace)
+			else:
+				structure = generate_ai_submodel_codes(
+					structure,
+					model_name,
+					adapter,
+					catalog,
+					trace=trace,
+				)
+
+			ses_module.normalize_submodel_code(structure)
+		else:
+			from plugins import ses_generator
+
+			if with_ef:
+				ses_module = ses_generator
+
+			trace.write("Generating coupled model structure...")
+			request_prompt = (
+				ses_generator.coupled_prompt_without_ses(
+					prompt, experimental_frame=True
+				)
+				if with_ef
+				else prompt
+			)
+			raw_structure = adapter.generate_coupled_model_json(
+				request_prompt,
+				catalog=catalog,
+				model_name=model_name,
+				generate_atomic_code=not args.ai_structure_only,
+			)
+			trace.write("Coupled model structure received.")
+			structure = parse_json_object(raw_structure)
+
+			if with_ef:
+				structure = ses_generator.integrate_experimental_frame(structure)
+				trace.write(
+					"Experimental Frame wiring added: Generator -> system inputs, "
+					"system outputs -> Acceptor, Generator/Acceptor -> Transducer."
+				)
+			else:
+				### Raise declared port counts to the ports used by connections
+				### before generating atomic models, exactly like the GUI workflow.
+				structure = ses_generator.grow_declared_ports(structure)
+
+			if args.ai_structure_only:
+				structure = disable_ai_submodel_generation(structure, trace)
+			else:
+				structure = generate_ai_submodel_codes(
+					structure,
+					model_name,
+					adapter,
+					catalog,
+					trace=trace,
+				)
 
 		trace.write("Validating coupled model structure...")
 		structure = normalize_coupled_structure(
@@ -1144,6 +1383,32 @@ def run_ai_generation(args):
 			catalog=catalog,
 			name=model_name,
 		)
+		ef_required = bool(
+			with_ef
+			or (
+				ses_used is not None
+				and ses_module is not None
+				and ses_module.experimental_frame_present(ses_used)
+			)
+		)
+
+		if ef_required:
+			ef_errors = ses_module.experimental_frame_wiring_errors(
+				structure, ses_used
+			)
+
+			if ef_errors:
+				raise RuntimeError(
+					_("Experimental Frame wiring is incomplete: {errors}").format(
+						errors=" ".join(ef_errors)
+					)
+				)
+
+			trace.write(
+				"Experimental Frame wiring verified: Generator -> system inputs, "
+				"system outputs -> Acceptor, Generator/Acceptor -> Transducer."
+			)
+
 		trace.write(
 			"Structure validated: "
 			f"{len(structure.get('submodels') or [])} submodel(s), "
@@ -1158,6 +1423,32 @@ def run_ai_generation(args):
 		)
 		trace.write(f"Generated model: {output_path}")
 		trace.write(f"Coupled archive: {generated['cmd']}")
+
+		if ses_used is not None:
+			expected_ses_path = os.path.join(run_dir, f"{model_name}.ses.json")
+
+			if os.path.abspath(ses_file_path) != os.path.abspath(expected_ses_path):
+				write_ai_ses_file(ses_used, expected_ses_path)
+				ses_file_path = expected_ses_path
+				trace.write(f"SES file: {ses_file_path}")
+
+			payload = ses_module.build_ses_payload(
+				ses_used,
+				structure=structure,
+				prompt=prompt,
+				ontology_path=ontology_path,
+				ontology_text=ontology_text,
+				model_name=model_name,
+				output_dir=run_dir,
+				experimental_frame=ef_required,
+			)
+
+			if not ses_module.write_ses(generated["cmd"], payload):
+				raise RuntimeError(
+					_("The SES could not be stored in the coupled model archive.")
+				)
+
+			trace.write("SES stored in the coupled model archive (ses.json).")
 
 		for submodel in structure.get("submodels") or []:
 			archive = submodel.get("archive")
@@ -1199,6 +1490,25 @@ def run_ai_generation(args):
 					)
 				)
 
+			if ef_required:
+				from plugins import ses_generator
+
+				ef_errors = ses_generator.diagram_experimental_frame_wiring_errors(
+					yaml_handler.getDiagram(), ses_used
+				)
+
+				if ef_errors:
+					raise RuntimeError(
+						_(
+							"The coupled model is not analysed by the "
+							"Experimental Frame: {errors}"
+						).format(errors=" ".join(ef_errors))
+					)
+
+				trace.write(
+					"Experimental Frame analysis verified in the generated model."
+				)
+
 			devs_model = yaml_handler.getDevsInstance()
 
 			if not devs_model:
@@ -1230,6 +1540,132 @@ def run_ai_generation(args):
 	return 0
 
 
+def run_ai_generation(args):
+	"""Generate an SES or a coupled ``.dsp`` model and optionally simulate it."""
+	ses_only = args.ai_create_ses is not None
+	prompt = str(
+		args.ai_create_ses if ses_only else args.ai_create or ""
+	).strip()
+	run_dir, output_path = resolve_ai_output_path(args.filename)
+	title = "AI SES generation" if ses_only else "AI coupled model generation"
+
+	try:
+		provider, model, api_url, api_key, stored_key = (
+			apply_ai_generation_settings(args)
+		)
+	except Exception as error:
+		secrets = [
+			str(_ai_params().get("CHATGPT_API_KEY", "") or "").strip(),
+			str(args.ai_api_key or "").strip(),
+		]
+		detail = _redact_text(f"{error}", secrets)
+
+		try:
+			os.makedirs(run_dir, exist_ok=True)
+			trace = AITrace(os.path.join(run_dir, "log.md"), secrets=secrets)
+			trace.start(title)
+			trace.write(f"AI configuration failed: {detail}")
+		except OSError:
+			pass
+
+		sys.stderr.write(_("ERROR: {error}\n").format(error=detail))
+		return 1
+
+	secrets = [stored_key, str(args.ai_api_key or "").strip()]
+	model_name = ai_output_stem(output_path)
+
+	duration = None
+
+	if not ses_only and args.ai_test:
+		try:
+			duration = parse_ai_test_duration(args.simulation_time)
+		except ValueError as error:
+			sys.stderr.write(_("ERROR: {error}\n").format(error=error))
+			return 1
+
+	sys.stdout.write(f"AI provider: {provider}\n")
+	sys.stdout.write(f"AI model: {model}\n")
+	sys.stdout.flush()
+
+	try:
+		os.makedirs(run_dir, exist_ok=True)
+	except OSError as error:
+		sys.stderr.write(_("ERROR: {error}\n").format(error=error))
+		return 1
+
+	trace = AITrace(os.path.join(run_dir, "log.md"), secrets=secrets)
+
+	try:
+		trace.start(title)
+		trace.write(f"AI provider: {provider}")
+		trace.write(f"AI model: {model}")
+		trace.write(f"Prompt: {prompt}")
+		trace.write(f"Output file: {output_path}")
+
+		if ses_only:
+			if args.ai_ontology:
+				trace.write(f"Ontology file: {args.ai_ontology}")
+			else:
+				trace.write("No ontology file provided.")
+		else:
+			trace.write(
+				"Mode: structure only"
+				if args.ai_structure_only
+				else "Mode: full generation"
+			)
+			trace.write(
+				"Experimental Frame: included (-with_ef)"
+				if getattr(args, "with_ef", False)
+				else "Experimental Frame: not requested"
+			)
+
+			if args.ai_ses:
+				trace.write(f"SES input: {args.ai_ses}")
+			elif args.ai_ontology:
+				trace.write(f"Ontology file: {args.ai_ontology}")
+	except OSError as error:
+		sys.stderr.write(_("ERROR: {error}\n").format(error=error))
+		return 1
+
+	try:
+		from AIHeadlessAdapter import HeadlessDevsAdapter
+
+		adapter = HeadlessDevsAdapter(
+			provider,
+			model_name=model,
+			api_url=api_url,
+			api_key=api_key,
+		)
+	except Exception as error:
+		detail = _redact_text(f"{error}", secrets)
+		trace.write(f"AI adapter initialization failed: {detail}")
+		sys.stderr.write(_("ERROR: {error}\n").format(error=detail))
+		return 1
+
+	### Preflight runs before generation: an unreachable or misconfigured
+	### provider must never leave a generated .dsp or SES file behind.
+	try:
+		adapter.ensure_ready()
+	except Exception as error:
+		detail = _redact_text(f"{error}", secrets)
+		trace.write(f"AI preflight failed: {detail}")
+		sys.stderr.write(
+			_("ERROR: AI preflight failed: {error}\n").format(error=detail)
+		)
+		return 1
+
+	trace.write("AI preflight: OK")
+
+	if ses_only:
+		return _run_ai_ses_generation(
+			args, trace, adapter, prompt, model_name, output_path
+		)
+
+	return _run_ai_coupled_generation(
+		args, trace, adapter, prompt, model_name, output_path, run_dir, duration
+	)
+
+
 # -------------------------------------------------------------------
 if __name__ == "__main__":
 	import argparse
@@ -1252,8 +1688,11 @@ if __name__ == "__main__":
 			"  block parameters    filename -blockargs LABEL [-updateblockargs DICT]\n"
 			"  memory diagnostic   filename -tracemalloc\n"
 			"  AI management       -ai_provider ... (no model file required)\n"
-			"  AI generation       OUTPUT.dsp -ai_create PROMPT\n"
-			"                      [-ai_structure_only] [-ai_test [SIMULATION_TIME]]\n"
+			"  AI model generation  OUTPUT.dsp -ai_create PROMPT\n"
+			"                      [-ai_structure_only] [-with_ef]\n"
+			"                      [-ai_test [SIMULATION_TIME]]\n"
+			"                      [-ai_ontology ONTOLOGY | -ai_ses SES]\n"
+			"  AI SES generation    OUTPUT.json -ai_create_ses PROMPT [-ai_ontology ONTOLOGY]\n"
 			"\n"
 			"The model file can be a .dsp or a YAML file. The simulation time is\n"
 			"expressed in time units; use 'inf' or 'ntl' for no time limit."
@@ -1298,7 +1737,13 @@ if __name__ == "__main__":
 			"  python devsimpy-nogui.py traffic.dsp -ai_create 'a traffic light system' "
 			"-ai_structure_only\n"
 			"  python devsimpy-nogui.py traffic.dsp -ai_create 'a traffic light system' "
+			"-with_ef -ai_test 10 -with_progress\n"
+			"  python devsimpy-nogui.py traffic.dsp -ai_create 'a traffic light system' "
 			"-ai_test 10 -with_progress\n"
+			"  python devsimpy-nogui.py traffic.ses.json -ai_create_ses "
+			"'a traffic light system' -ai_ontology traffic.owl\n"
+			"  python devsimpy-nogui.py traffic.dsp -ai_create 'a traffic light system' "
+			"-ai_ses traffic.ses.json -ai_test 10\n"
 			"\n"
 			"Notes:\n"
 			"  - The AI management options are handled before the model file and exit\n"
@@ -1477,37 +1922,130 @@ if __name__ == "__main__":
 		),
 		action="store_true",
 	)
+	ai.add_argument(
+		"-with_ef",
+		"--with-ef",
+		help=_(
+			"With -ai_create: include the Experimental Frame (Generator, "
+			"Acceptor and Transducer) and wire it to the coupled model"
+		),
+		action="store_true",
+	)
+	ai.add_argument(
+		"-ai_create_ses",
+		"--ai-create-ses",
+		help=_(
+			"Generate a System Entity Structure JSON file from PROMPT "
+			"(requires OUTPUT.json)"
+		),
+		type=str,
+		default=None,
+		metavar="PROMPT",
+	)
+	ai.add_argument(
+		"-ai_ontology",
+		"--ai-ontology",
+		help=_(
+			"With -ai_create_ses or -ai_create: ontology file used to derive the SES"
+		),
+		type=str,
+		default=None,
+		metavar="PATH",
+	)
+	ai.add_argument(
+		"-ai_ses",
+		"--ai-ses",
+		help=_(
+			"With -ai_create: SES JSON file or model archive used to guide "
+			"the coupled model generation"
+		),
+		type=str,
+		default=None,
+		metavar="PATH",
+	)
 
 	args = parser.parse_args()
 
-	### AI coupled model generation
+	### AI coupled model or SES generation
 	ai_create_mode = (
 		args.ai_create is not None
+		or args.ai_create_ses is not None
 		or args.ai_structure_only
 		or args.ai_test
+		or args.with_ef
+		or args.ai_ontology is not None
+		or args.ai_ses is not None
 	)
 
 	if ai_create_mode:
-		if args.ai_create is None:
+		ses_only = args.ai_create_ses is not None
+
+		if args.ai_create is not None and ses_only:
+			sys.stderr.write(
+				_("ERROR: -ai_create and -ai_create_ses cannot be combined.\n")
+			)
+			sys.exit(1)
+
+		if args.with_ef and ses_only:
+			sys.stderr.write(
+				_("ERROR: -with_ef cannot be used with -ai_create_ses.\n")
+			)
+			sys.exit(1)
+
+		if args.with_ef and not args.ai_create:
+			sys.stderr.write(
+				_("ERROR: -with_ef requires -ai_create.\n")
+			)
+			sys.exit(1)
+
+		if args.ai_create is None and not ses_only:
 			sys.stderr.write(
 				_(
-					"ERROR: -ai_structure_only and -ai_test require -ai_create.\n"
+					"ERROR: -ai_structure_only, -ai_test, -with_ef, "
+					"-ai_ontology and -ai_ses require -ai_create or "
+					"-ai_create_ses.\n"
 				)
+			)
+			sys.exit(1)
+
+		if args.ai_ses is not None and not args.ai_create:
+			sys.stderr.write(
+				_("ERROR: -ai_ses requires -ai_create.\n")
 			)
 			sys.exit(1)
 
 		if not args.filename:
 			parser.error(_("the following arguments are required: filename"))
 
-		if not str(args.ai_create).strip():
+		prompt = str(
+			args.ai_create_ses if ses_only else args.ai_create or ""
+		).strip()
+
+		if not prompt:
+			flag = "-ai_create_ses" if ses_only else "-ai_create"
 			sys.stderr.write(
-				_("ERROR: -ai_create requires a non-empty prompt.\n")
+				_("ERROR: {flag} requires a non-empty prompt.\n").format(flag=flag)
 			)
 			sys.exit(1)
 
-		if not str(args.filename).lower().endswith(".dsp"):
+		if ses_only and not str(args.filename).lower().endswith(".json"):
+			sys.stderr.write(
+				_("ERROR: the SES output file must end with .json!\n")
+			)
+			sys.exit(1)
+
+		if not ses_only and not str(args.filename).lower().endswith(".dsp"):
 			sys.stderr.write(
 				_("ERROR: the output file must end with .dsp!\n")
+			)
+			sys.exit(1)
+
+		if ses_only and (args.ai_structure_only or args.ai_test):
+			sys.stderr.write(
+				_(
+					"ERROR: -ai_structure_only and -ai_test cannot be used "
+					"with -ai_create_ses.\n"
+				)
 			)
 			sys.exit(1)
 
@@ -1517,11 +2055,20 @@ if __name__ == "__main__":
 			)
 			sys.exit(1)
 
+		if args.ai_ses is not None and args.ai_ontology is not None:
+			sys.stderr.write(
+				_(
+					"ERROR: -ai_ses and -ai_ontology cannot be combined: "
+					"the SES already carries its ontology.\n"
+				)
+			)
+			sys.exit(1)
+
 		if args.ai_providers or args.ai_models:
 			sys.stderr.write(
 				_(
 					"ERROR: -ai_providers and -ai_models cannot be combined "
-					"with -ai_create.\n"
+					"with -ai_create or -ai_create_ses.\n"
 				)
 			)
 			sys.exit(1)

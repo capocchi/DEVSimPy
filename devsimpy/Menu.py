@@ -340,6 +340,30 @@ class EditMenu(Menu):
 		target.Bind(wx.EVT_MENU, target.OnRedo, id=ID_REDO)
 
 
+def populate_profile_menu(menu, frame):
+	"""Rebuild the Profile submenu from the current .prof files."""
+	for item in list(menu.GetMenuItems()):
+		menu.Delete(item)
+
+	for fn in sorted(
+		f
+		for f in os.listdir(os.path.realpath(gettempdir()))
+		if f.endswith(".prof")
+	):
+		item_id = wx.NewIdRef()
+		menu.Append(wx.MenuItem(menu, item_id, fn))
+		frame.Bind(wx.EVT_MENU, frame.OnProfiling, id=item_id)
+
+	menu.AppendSeparator()
+	menu.Append(wx.MenuItem(menu, ID_DELETE_PROFILES, _("Delete all")))
+	menu.Enable(ID_DELETE_PROFILES, menu.GetMenuItemCount() > 2)
+
+	unbind = getattr(frame, "Unbind", None)
+	if callable(unbind):
+		unbind(wx.EVT_MENU, id=ID_DELETE_PROFILES)
+	frame.Bind(wx.EVT_MENU, frame.OnDeleteProfiles, id=ID_DELETE_PROFILES)
+
+
 class ProfileFileMenu(Menu):
 	"""Profile menu class for the main application window."""
 
@@ -348,20 +372,7 @@ class ProfileFileMenu(Menu):
 		Menu.__init__(self, parent)
 
 	def _add_menu_items(self, parent):
-
-		parent = parent.GetParent()
-
-		for fn in [f for f in os.listdir(os.path.realpath(gettempdir())) if f.endswith(".prof")]:
-			id = wx.NewIdRef()
-			self.AppendItem(wx.MenuItem(self.menu, id, fn))
-			parent.Bind(wx.EVT_MENU, parent.OnProfiling, id=id)
-
-		self.AppendSeparator()
-
-		self.AppendItem(wx.MenuItem(self.menu, ID_DELETE_PROFILES, _("Delete all")))
-		self.menu.Enable(ID_DELETE_PROFILES, self.menu.GetMenuItemCount() > 2)
-
-		parent.Bind(wx.EVT_MENU, parent.OnDeleteProfiles, id=ID_DELETE_PROFILES)
+		populate_profile_menu(self.menu, parent.GetParent())
 
 
 class ExportMenu(Menu):
@@ -668,7 +679,9 @@ class SettingsMenu(Menu):
 		AppendMenu(self.menu, wx.NewIdRef(), _("Languages"), languagesSubmenu)
 
 		### Before Phoenix transition
-		AppendMenu(self.menu, ID_PROFILE, _("Profile"), ProfileFileMenu(parent).get())
+		profile_menu = ProfileFileMenu(parent).get()
+		AppendMenu(self.menu, ID_PROFILE, _("Profile"), profile_menu)
+		parent.profile_menu = profile_menu
 
 		self.AppendItem(pref_item)
 		self.AppendItem(dark_item)
@@ -778,6 +791,15 @@ class MainMenuBar(wx.MenuBar):
 		self.Append(HelpMenu(self).get(), _("&Help"))
 
 		self.Bind(wx.EVT_MENU_HIGHLIGHT, self.OnMenuHighlight)
+
+	def RefreshProfileMenu(self):
+		"""Refresh the Profile submenu from the current .prof files."""
+		profile_menu = getattr(self, "profile_menu", None)
+		if profile_menu is None:
+			return False
+
+		populate_profile_menu(profile_menu, self.GetParent())
+		return True
 
 	### useless until Phoenix transition
 	def OnOpenMenu(self, event):

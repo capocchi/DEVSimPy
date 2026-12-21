@@ -74,6 +74,12 @@ def hotshotit(func):
 			ps = pstats.Stats(pr).sort_stats(sortby)
 			ps.dump_stats(prof_name)
 
+			if GUI_FLAG:  # type: ignore  # noqa: F821
+				try:
+					wx.CallAfter(pub.sendMessage, "profile.saved", path=prof_name)
+				except Exception:  # noqa: S110
+					pass
+
 		else:
 			r = func(*args, **kw)
 		return r
