@@ -2165,6 +2165,11 @@ def normalize_coupled_structure(
 			"y": y,
 		}
 
+		raw_args = raw_submodel.get("args")
+
+		if isinstance(raw_args, dict) and raw_args:
+			submodel["args"] = dict(raw_args)
+
 		if generate_mode == "copy":
 			submodel.update(
 				{
@@ -2574,6 +2579,14 @@ def _create_submodel(submodel):
 		raise CoupledStructureError(
 			f"Could not create submodel '{label}' from {python_path}."
 		)
+
+	raw_args = submodel.get("args")
+
+	if isinstance(raw_args, dict) and raw_args:
+		if not isinstance(getattr(block, "args", None), dict):
+			block.args = {}
+
+		block.args.update(raw_args)
 
 	return block
 
