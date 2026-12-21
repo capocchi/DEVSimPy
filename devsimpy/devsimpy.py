@@ -353,6 +353,11 @@ class MainApplication(wx.Frame):
 		self.MakeMenu()
 		self.MakeToolBar()
 
+		try:
+			pub.subscribe(self.OnProfileSaved, "profile.saved")
+		except TypeError:
+			pub.subscribe(self.OnProfileSaved, data="profile.saved")
+
 		self.Bind(aui.EVT_AUI_PANE_CLOSE, self.OnPaneClose)
 		self.Bind(wx.EVT_TREE_BEGIN_DRAG, self.OnDragInit, id=self.tree.GetId())
 		# self.Bind(wx.EVT_TREE_END_DRAG, self.OnDragEnd, id = self.tree.GetId())
@@ -2763,6 +2768,17 @@ class MainApplication(wx.Frame):
 		stats.sort_stats("cumulative")
 		stats.print_stats()
 
+	def RefreshProfileMenu(self):
+		"""Rebuild Options->Profile from the current .prof files."""
+		try:
+			self.menuBar.RefreshProfileMenu()
+		except Exception as error:
+			sys.stderr.write(f"Could not refresh profile menu: {error}\n")
+
+	def OnProfileSaved(self, path=None):
+		"""Refresh the Profile menu after a simulation writes a profile."""
+		self.RefreshProfileMenu()
+
 	###
 	def OnDeleteProfiles(self, event):
 		dlg = wx.MessageDialog(
@@ -2775,6 +2791,7 @@ class MainApplication(wx.Frame):
 			tmp_dir = os.path.realpath(gettempdir())
 			for fn in [f for f in os.listdir(tmp_dir) if f.endswith((".prof", ".cachegrind"))]:
 				os.remove(os.path.join(tmp_dir, fn))
+			self.RefreshProfileMenu()
 		dlg.Destroy()
 
 	###

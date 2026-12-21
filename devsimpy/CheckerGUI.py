@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-  # noqa: UP009
 
-
 import wx
 import os
 import sys
@@ -13,9 +12,7 @@ from wx.lib.mixins.listctrl import ListCtrlAutoWidthMixin, ColumnSorterMixin
 
 from Utilities import getTopLevelWindow, load_and_resize_image
 
-
 _ = wx.GetTranslation
-
 
 from Utilities import GetMails, getInstance
 import Components
