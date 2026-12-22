@@ -153,6 +153,11 @@ jobs:
           fi
           echo "::endgroup::"
         done
+        # setup-miniconda appends "set -eo pipefail" to ~/.bash_profile.
+        # With errexit active, an explicit exit in this login shell runs
+        # Ubuntu's ~/.bash_logout (clear_console) whose non-interactive
+        # failure would override the script exit status with 1.
+        set +e
         exit $failed
 
     ### Upload test results
