@@ -107,6 +107,7 @@ uv.lock
 .ua/
 opencode.json
 memory-bank/
+supervisord.conf
 
 #################
 # Pi
