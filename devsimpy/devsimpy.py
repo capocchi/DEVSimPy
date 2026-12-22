@@ -95,15 +95,6 @@ import wx.lib.dialogs
 import wx.html
 import wx.lib.mixins.inspection as wit
 
-try:
-	from wx.lib.agw import advancedsplash
-
-	AdvancedSplash = advancedsplash.AdvancedSplash
-	old = False
-except ImportError:
-	AdvancedSplash = wx.SplashScreen
-	old = True
-
 # to send event
 try:
 	from pubsub import pub
@@ -2990,23 +2981,24 @@ the Free Software Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  0211
 
 
 ##-------------------------------------------------------------------
-class AdvancedSplashScreen(AdvancedSplash):
-	"""A splash screen class, with a shaped frame."""
+class AdvancedSplashScreen(wx.adv.SplashScreen):
+	"""Modern frameless startup splash screen.
 
-	# # These Are Used To Declare If The AdvancedSplash Should Be Destroyed After The
-	# # Timeout Or Not
-	AS_TIMEOUT = 1
-	AS_NOTIMEOUT = 2
-	#
-	# # These Flags Are Used To Position AdvancedSplash Correctly On Screen
-	AS_CENTER_ON_SCREEN = 4
-	AS_CENTER_ON_PARENT = 8
-	AS_NO_CENTER = 16
-	#
-	# # This Option Allow To Mask A Colour In The Input Bitmap
-	AS_SHADOW_BITMAP = 32
+	The splash uses the standard :class:`wx.adv.SplashScreen` implementation and
+	renders the startup status, stage progress and runtime information directly
+	into a composed bitmap. The bitmap is refreshed for every startup message so
+	the splash stays informative while the main window is being built.
+	"""
 
-	###
+	WIDTH = 720
+	HEIGHT = 440
+	MARGIN = 44
+	TOTAL_STAGES = 8
+	SHOW_MAIN_DELAY = 500
+	CLOSE_DELAY = 2000
+	PROGRESS_Y = 384
+	FOOTER_Y = 410
+
 	def __init__(self, app):
 		"""A splash screen constructor
 
@@ -3016,55 +3008,30 @@ class AdvancedSplashScreen(AdvancedSplash):
 		"""
 
 		self.app = app
+		self._status = _("Starting DEVSimPy...")
+		self._progress = 0.06
+		self._stage = 0
+		self._closing = False
+		self._fonts = {}
+		self._base_bitmap = self._load_base_bitmap()
+		splash_bitmap = self._compose_bitmap()
 
-		### for Phoenix version ()
-		splashStyle = wx.adv.SPLASH_CENTRE_ON_SCREEN | wx.adv.SPLASH_TIMEOUT
-
-		splashBmp = wx.Bitmap(SPLASH_PNG)  # type: ignore  # noqa: F821
-		splashDuration = 2000
-		if old:
-			AdvancedSplash.__init__(self, splashBmp, splashStyle, splashDuration, None)
-			self.CreateStatusBar()
-		else:
-			style = wx.NO_BORDER | wx.FRAME_NO_TASKBAR | wx.STAY_ON_TOP | wx.FRAME_SHAPED
-			extrastyle = (
-				AdvancedSplashScreen.AS_TIMEOUT | AdvancedSplashScreen.AS_CENTER_ON_SCREEN
-			)  #| AdvancedSplashScreen.AS_SHADOW_BITMAP
-			shadow = wx.WHITE
-
-			if wx.Platform == "__WXMAC__":
-				AdvancedSplash.__init__(
-					self,
-					bitmap=splashBmp,
-					timeout=splashDuration,
-					style=style,
-					shadowcolour=wx.WHITE,
-					parent=None,
-				)
-			else:
-				AdvancedSplash.__init__(
-					self,
-					bitmap=splashBmp,
-					timeout=splashDuration,
-					style=style,
-					agwStyle=extrastyle,
-					shadowcolour=shadow,
-					parent=None,
-				)
-
-			w = splashBmp.GetWidth()
-			h = splashBmp.GetHeight()
-
-			# Set The AdvancedSplash Size To The Bitmap Size
-			self.SetSize((w, h))
-
-			self.SetTextPosition((30, h - 20))
-			self.SetTextFont(wx.Font(9, 70, 1, 400, False))
-			self.SetTextColour("#797373")
+		wx.adv.SplashScreen.__init__(
+			self,
+			splash_bitmap,
+			wx.adv.SPLASH_CENTRE_ON_SCREEN | wx.adv.SPLASH_NO_TIMEOUT,
+			0,
+			None,
+			style=wx.BORDER_NONE | wx.FRAME_NO_TASKBAR | wx.STAY_ON_TOP,
+		)
 
 		self.Bind(wx.EVT_CLOSE, self.OnClose)
+		self.Bind(wx.EVT_LEFT_DOWN, self.OnClick)
+		for child in self.GetChildren():
+			child.Bind(wx.EVT_LEFT_DOWN, self.OnClick)
 
-		self.fc = wx.FutureCall(500, self.ShowMain)
+		self.fc = wx.FutureCall(self.SHOW_MAIN_DELAY, self.ShowMain)
+		self._close_timer = wx.FutureCall(self.CLOSE_DELAY, self.Close)
 
 		# for splash info
 		try:
@@ -3074,30 +3041,203 @@ class AdvancedSplashScreen(AdvancedSplash):
 
 		pub.sendMessage("load.diagrams")
 
+	@classmethod
+	def _load_base_bitmap(cls):
+		"""Load the baked splash artwork and scale it to the logical size."""
+		try:
+			image = wx.Image(SPLASH_PNG)  # type: ignore  # noqa: F821
+			if image.IsOk():
+				if (image.GetWidth(), image.GetHeight()) != (cls.WIDTH, cls.HEIGHT):
+					image = image.Scale(cls.WIDTH, cls.HEIGHT, wx.IMAGE_QUALITY_HIGH)
+				return wx.Bitmap(image)
+		except Exception:  # noqa: S110
+			pass
+
+		bitmap = wx.Bitmap(cls.WIDTH, cls.HEIGHT, 32)
+		dc = wx.MemoryDC()
+		dc.SelectObject(bitmap)
+		dc.SetBackground(wx.Brush(wx.Colour(7, 11, 23)))
+		dc.Clear()
+		dc.SelectObject(wx.NullBitmap)
+		return bitmap
+
+	def _get_font(self, point_size, bold=False):
+		"""Return a cached Segoe UI-like font for the status panel."""
+		key = (point_size, bold)
+		font = self._fonts.get(key)
+		if font is None:
+			info = wx.FontInfo(point_size).FaceName("Segoe UI")
+			if bold:
+				info = info.Bold()
+			font = wx.Font(info)
+			self._fonts[key] = font
+		return font
+
+	@staticmethod
+	def _ellipsize(gc, text, max_width):
+		"""Shorten text with an ellipsis when it exceeds max_width."""
+		if max_width <= 0:
+			return ""
+		if gc.GetTextExtent(text)[0] <= max_width:
+			return text
+		ellipsis = "…"
+		low, high = 0, len(text)
+		while low < high:
+			middle = (low + high + 1) // 2
+			candidate = text[:middle].rstrip() + ellipsis
+			if gc.GetTextExtent(candidate)[0] <= max_width:
+				low = middle
+			else:
+				high = middle - 1
+		return text[:low].rstrip() + ellipsis
+
+	def _compose_bitmap(self):
+		"""Render the base artwork plus live status information into a bitmap."""
+		bitmap = wx.Bitmap(self.WIDTH, self.HEIGHT, 32)
+		dc = wx.MemoryDC()
+		dc.SelectObject(bitmap)
+		gc = wx.GraphicsContext.Create(dc)
+		if gc is None:
+			dc.DrawBitmap(self._base_bitmap, 0, 0, False)
+			dc.SelectObject(wx.NullBitmap)
+			return bitmap
+
+		gc.DrawBitmap(self._base_bitmap, 0, 0, self.WIDTH, self.HEIGHT)
+		self._draw_status(gc)
+		del gc
+		dc.SelectObject(wx.NullBitmap)
+		return bitmap
+
+	def _draw_status(self, gc):
+		"""Draw the live status text and progress bar on the composed bitmap."""
+		left = self.MARGIN
+		right = self.WIDTH - self.MARGIN
+		available = right - left
+		primary = wx.Colour(248, 250, 252)
+		secondary = wx.Colour(203, 213, 225)
+		muted = wx.Colour(148, 163, 184)
+		subtle = wx.Colour(100, 116, 139)
+		accent = wx.Colour(56, 189, 248)
+
+		### Header row: application name and version badge
+		gc.SetFont(self._get_font(10.5, bold=True), primary)
+		gc.DrawText(_("Starting DEVSimPy"), left, 338)
+		version_text = f"v{__version__}"
+		gc.SetFont(self._get_font(8.5, bold=True), accent)
+		version_width, _height = gc.GetTextExtent(version_text)
+		gc.DrawText(version_text, right - version_width, 341)
+
+		### Status row: current startup step and runtime information
+		wx_version = wx.version().split()[0]
+		runtime_text = f"Python {platform.python_version()}  ·  wxPython {wx_version}"
+		gc.SetFont(self._get_font(8), muted)
+		runtime_width, _height = gc.GetTextExtent(runtime_text)
+		gc.DrawText(runtime_text, right - runtime_width, 361)
+
+		status_text = self._status.strip() if self._status else ""
+		if not status_text:
+			status_text = _("Starting DEVSimPy...")
+		gc.SetFont(self._get_font(9), secondary)
+		status_width = max(80, available - runtime_width - 18)
+		gc.DrawText(self._ellipsize(gc, status_text, status_width), left, 360)
+
+		### Progress bar
+		bar_height = 8
+		bar_x = left
+		bar_y = self.PROGRESS_Y
+		bar_width = available
+
+		track = gc.CreatePath()
+		track.AddRoundedRectangle(bar_x, bar_y, bar_width, bar_height, bar_height / 2)
+		gc.SetPen(wx.TRANSPARENT_PEN)
+		gc.SetBrush(wx.Brush(wx.Colour(30, 41, 59, 235)))
+		gc.FillPath(track)
+
+		progress = max(0.0, min(1.0, float(self._progress)))
+		fill_width = bar_width * progress
+		if fill_width > 0:
+			fill_width = max(bar_height, fill_width)
+			fill = gc.CreatePath()
+			fill.AddRoundedRectangle(
+				bar_x,
+				bar_y,
+				fill_width,
+				bar_height,
+				min(fill_width / 2.0, bar_height / 2.0),
+			)
+			brush = gc.CreateLinearGradientBrush(
+				bar_x,
+				bar_y,
+				bar_x + bar_width,
+				bar_y,
+				wx.Colour(56, 189, 248),
+				wx.Colour(52, 211, 153),
+			)
+			gc.SetBrush(brush)
+			gc.FillPath(fill)
+
+		### Footer row: copyright and completion percentage
+		gc.SetFont(self._get_font(7.5), subtle)
+		gc.DrawText(_("© 2025 SISU Project · UMR CNRS 6134 SPE Lab"), left, self.FOOTER_Y)
+		percent_text = f"{round(progress * 100)}%"
+		gc.SetFont(self._get_font(8, bold=True), muted)
+		percent_width, _height = gc.GetTextExtent(percent_text)
+		gc.DrawText(percent_text, right - percent_width, self.FOOTER_Y - 1)
+
+	def _refresh_bitmap(self):
+		"""Recompose and push the bitmap to the native splash screen."""
+		bitmap = self._compose_bitmap()
+		if hasattr(self, "SetBitmap"):
+			self.SetBitmap(bitmap)
+		self.Refresh()
+		self.Update()
+
+	def SetText(self, message):
+		"""Update the status message shown on the splash screen."""
+		self.SetStatus(message)
+
+	def SetStatus(self, message, progress=None):
+		"""Update the displayed startup status and optionally the progress."""
+		if self._closing:
+			return
+		text = str(message).strip() if message is not None else ""
+		if text:
+			self._status = text
+		if progress is None:
+			self._stage += 1
+			if self._stage <= self.TOTAL_STAGES:
+				progress = 0.06 + 0.86 * self._stage / self.TOTAL_STAGES
+			else:
+				progress = min(0.92, self._progress + 0.01)
+		self._progress = max(0.0, min(1.0, float(progress)))
+		try:
+			self._refresh_bitmap()
+		except RuntimeError:
+			pass
+
 	def OnObjectAdded(self, message):
 		# data passed with your message is put in message.data.
 		# Any object can be passed to subscribers this way.
-
 		data = message.data if hasattr(message, "data") else message
-
+		self.SetStatus(data)
 		try:
-			self.SetText(data)
-		### wx <= 2.8
-		except AttributeError:
-			try:
-				self.PushStatusText(data)
-			except Exception:  # noqa: S110
-				pass
+			with open(LOG_FILE, "a") as f:  # type: ignore  # noqa: F821
+				f.write("{} - {}".format(time.strftime("%Y-%m-%d %H:%M:%S"), data))
+		except Exception:  # noqa: S110
+			pass
 
-		with open(LOG_FILE, "a") as f:  # type: ignore  # noqa: F821
-			f.write("{} - {}".format(time.strftime("%Y-%m-%d %H:%M:%S"), data))
+	def OnClick(self, event):
+		"""Close the splash screen when the user clicks on it."""
+		self.Close()
 
 	def OnClose(self, event):
 		"""Handles the wx.EVT_CLOSE event for SplashScreen."""
+		if self._closing:
+			event.Skip()
+			return
+		self._closing = True
 
-		# Make sure the default handler runs too so this window gets
-		# destroyed
-		event.Skip()
+		# Make sure the splash is hidden before the main window is created
 		self.Hide()
 
 		# if the timer is still running then go ahead and show the
@@ -3107,6 +3247,19 @@ class AdvancedSplashScreen(AdvancedSplash):
 			self.fc.Stop()
 			self.ShowMain()
 
+		if self._close_timer.IsRunning():
+			self._close_timer.Stop()
+
+		try:
+			pub.unsubscribe(self.OnObjectAdded, "object.added")
+		except TypeError:
+			try:
+				pub.unsubscribe(self.OnObjectAdded, data="object.added")
+			except Exception:  # noqa: S110
+				pass
+		except Exception:  # noqa: S110
+			pass
+
 		self.app.SetExceptionHook()
 
 		# Call after the loading diagram method which depends on the invocked command line
@@ -3115,18 +3268,26 @@ class AdvancedSplashScreen(AdvancedSplash):
 		except Exception:  # noqa: S110
 			pass
 
+		if getattr(self.app, "splash", None) is self:
+			self.app.splash = None
+
+		# Make sure the default handler runs too so this window gets
+		# destroyed
+		event.Skip()
+
 	def ShowMain(self):
 		"""Shows the main application (DEVSimPy)."""
-
 		self.app.frame = MainApplication(None, wx.NewIdRef(), f"DEVSimPy {__version__}")
 
 		self.app.frame.statusbar.SetStatusText(
-			_(f"wxPython {wx.version()} - python {platform.python_version()}"), 1 # noqa: INT001
-		)  
+			_(f"wxPython {wx.version()} - python {platform.python_version()}"), 1  # noqa: INT001
+		)
 
 		# keep in a attribute of stdio which is invisible until now
 		self.app.frame.stdioWin = self.app.stdioWin
 		wx.App.SetTopWindow(self.app, self.app.frame)
+
+		self.SetStatus(_("Main window ready"), progress=1.0)
 
 		if self.fc.IsRunning():
 			# Stop the splash screen timer and close it
@@ -3321,6 +3482,7 @@ class DEVSimPyApp(wx.App, wit.InspectionMixin):
 
 		# start our application with splash
 		splash = AdvancedSplashScreen(self)
+		self.splash = splash
 		splash.Show()
 
 		return True
