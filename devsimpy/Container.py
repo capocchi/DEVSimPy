@@ -3485,13 +3485,8 @@ class LinesShape(Shape):
 		if ShapeCanvas.CONNECTOR_TYPE == "linear":
 			### left moving
 			if w > 0:
-				### output port
-				if self.input:
-					L.insert(1, (self.x[0] + w / 10, self.y[0]))
-					L.insert(2, (self.x[1] - w / 10, self.y[1]))
-				else:
-					L.insert(1, (self.x[0] + w / 10, self.y[0]))
-					L.insert(2, (self.x[1] - w / 10, self.y[1]))
+				L.insert(1, (self.x[0] + w / 10, self.y[0]))
+				L.insert(2, (self.x[1] - w / 10, self.y[1]))
 			### right moving
 			else:
 				### output port
@@ -5594,7 +5589,7 @@ class iPort(Port):
 
 	def setDEVSModel(self, devs):
 		"""Set the DEVS model."""
-		self = devs  # noqa: F841, PLW0642
+		return None
 
 	def __repr__(self):
 		s = Port.__repr__(self)
@@ -5624,7 +5619,7 @@ class oPort(Port):
 
 	def setDEVSModel(self, devs):
 		"""Set the DEVS model."""
-		self = devs  # noqa: F841, PLW0642
+		return None
 
 	def __repr__(self):
 		s = Port.__repr__(self)

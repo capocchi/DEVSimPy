@@ -1,1 +1,1 @@
-__all__ = ["DEVS","simulator", "Strategy"]
+__all__ = ["DEVS", "simulator", "SimStrategies"]

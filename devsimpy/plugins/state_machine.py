@@ -379,7 +379,7 @@ class StateMachine:
 			"transitions": [t.signature() for t in self.transitions],
 		}
 		raw = json.dumps(payload, sort_keys=True, ensure_ascii=False)
-		return hashlib.sha1(raw.encode("utf-8")).hexdigest()
+		return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 class StateMachineCodeError(Exception):
@@ -1388,7 +1388,7 @@ def _layouts_path() -> str:
 
 
 def _layout_key(model_path: str) -> str:
-	return hashlib.sha1(model_path.encode("utf-8")).hexdigest()
+	return hashlib.sha256(model_path.encode("utf-8")).hexdigest()
 
 
 def load_layout(model_path: str) -> dict[str, list[float]]:

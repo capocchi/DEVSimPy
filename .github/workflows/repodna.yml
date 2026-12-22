@@ -1,4 +1,3 @@
-
 name: DEVSimPy - Repository DNA Analysis
 
 on:
@@ -24,7 +23,7 @@ jobs:
 
       - name: Analyze repository with RepoDNA
         id: repodna
-        uses: sanskarIN/RepoDNA@v1.4.5
+        uses: sanskarIN/RepoDNA@5ff565596349d492005d9b585c5630cf4252e840 # v1.4.5
         with:
           path: .
           profile: standard

@@ -141,7 +141,7 @@ class UpgradeLibThread(Thread):
 			dial.ShowModal()
 		else:
 			# A bit shaky, but it seems to work...
-			url = "http://devsimpy.googlecode.com/files/DEVSimPy_lib"
+			url = "https://devsimpy.googlecode.com/files/DEVSimPy_lib"
 			prefix = "_"
 			suffix = ".zip"
 			indx = text.find(url)
@@ -175,7 +175,7 @@ class UpgradeLibThread(Thread):
 		# a long process as a simple urllib2 call
 		try:
 			# Try to read my web page
-			url = "http://code.google.com/p/devsimpy/downloads/list"
+			url = "https://code.google.com/p/devsimpy/downloads/list"
 			text = urllib.request.urlopen(url).read()
 			wx.CallAfter(self.CheckVersion, text)
 		except OSError:

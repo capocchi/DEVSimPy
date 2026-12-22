@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*- # noqa: UP009
 
+import ast
 import json
 import os
 import re
@@ -25,9 +26,17 @@ def to_Python(val):
 		if is_valid_date:
 			return val
 		elif str(val).replace(".", "").replace("-", "").isdigit():
-			return eval(str(val))
-		elif isinstance(eval(val), (list, tuple)):
-			return eval(val)
+			try:
+				return ast.literal_eval(str(val))
+			except (SyntaxError, ValueError):
+				return val
+		else:
+			try:
+				parsed = ast.literal_eval(val)
+			except (SyntaxError, ValueError):
+				return val
+			if isinstance(parsed, (list, tuple)):
+				return parsed
 	elif isinstance(val, (list, tuple)):
 		val = [to_Python(v) for v in val]
 		return val

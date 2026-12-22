@@ -7,7 +7,7 @@ name: Publish to PyPI
 on:
   push:
     tags:
-      - "v*.*.*"  # Déclenche l'action uniquement sur les tags de version
+      - "v*.*.*" # Déclenche l'action uniquement sur les tags de version
 
 jobs:
   deploy:
@@ -25,17 +25,17 @@ jobs:
 
       - name: Verify release tag
         run: |
-            TAG_NAME="${{ github.ref_name }}"
-            if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "❌ Le tag '$TAG_NAME' ne suit pas le format vX.Y.Z (ex: v1.0.0)."
-              exit 1
-            fi
-            echo "✅ Le tag est valide : $TAG_NAME"
+          TAG_NAME="${{ github.ref_name }}"
+          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "❌ Le tag '$TAG_NAME' ne suit pas le format vX.Y.Z (ex: v1.0.0)."
+            exit 1
+          fi
+          echo "✅ Le tag est valide : $TAG_NAME"
 
       - name: Install build dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install build twine
+          python -m pip install --upgrade --only-binary=:all: pip==26.3.1
+          python -m pip install --only-binary=:all: build==1.6.1 twine==7.0.0
 
       - name: Build package
         run: python -m build
@@ -45,5 +45,5 @@ jobs:
           TWINE_USERNAME: ${{ secrets.PYPI_USERNAME }}
           TWINE_PASSWORD: ${{ secrets.PYPI_PASSWORD }}
         run: |
-            twine check dist/*
-            twine upload dist/*
+          twine check dist/*
+          twine upload dist/*

@@ -1,9 +1,9 @@
 name: Ubuntu build
 
 on:
-    push:
-      branches:
-        - master
+  push:
+    branches:
+      - master
 
 jobs:
   build-ubuntu:
@@ -12,157 +12,157 @@ jobs:
       max-parallel: 1 # X Display is not supported on parallel jobs
       fail-fast: true # Stop all jobs if one fails
       matrix:
-        python-version: ['3.11','3.12','3.13','3.14']
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     defaults:
       run:
         shell: bash -l {0}
     steps:
-    - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-    - uses: actions/setup-python@v3
-      with:
-        python-version: ${{ matrix.python-version }}
+      - uses: actions/setup-python@v3
+        with:
+          python-version: ${{ matrix.python-version }}
 
-    - name: Set up Python with Miniconda
-      uses: conda-incubator/setup-miniconda@v3
-      with:
-        miniconda-version: latest
-        conda-version: "*"
-        channels: conda-forge,defaults
-        channel-priority: true
-        activate-environment: anaconda-client-env
-        python-version: ${{ matrix.python-version }}
+      - name: Set up Python with Miniconda
+        uses: conda-incubator/setup-miniconda@fc2d68f6413eb2d87b895e92f8584b5b94a10167 # v3
+        with:
+          miniconda-version: latest
+          conda-version: "*"
+          channels: conda-forge,defaults
+          channel-priority: true
+          activate-environment: anaconda-client-env
+          python-version: ${{ matrix.python-version }}
 
-    - name: Install conda dependencies
-      run: |
-        conda install -y -c conda-forge \
-          "python=${{ matrix.python-version }}" \
-          "wxpython>=4.2.2"
+      - name: Install conda dependencies
+        run: |
+          conda install -y -c conda-forge \
+            "python=${{ matrix.python-version }}" \
+            "wxpython>=4.2.2"
 
-    - name: Install dependencies with pip
-      run: |
-        python -m pip install --no-cache-dir --prefer-binary \
-            psutil \
-            pyYAML \
-            PyPubSub \
-            ruamel.yaml \
-            requests \
-            pydantic \
-            networkx \
-            confluent_kafka \
-            matplotlib
-    
-    - name: Install X server and WebView dependencies
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y \
-          xvfb \
-          x11-utils \
-          libgtk-3-0 \
-          libwebkit2gtk-4.1-0
+      - name: Install dependencies with pip
+        run: |
+          python -m pip install --no-cache-dir --prefer-binary --only-binary=:all: \
+              psutil==7.2.2 \
+              pyYAML==6.0.5 \
+              PyPubSub==4.0.7 \
+              ruamel.yaml==0.19.1 \
+              requests==2.34.2 \
+              pydantic==2.14.4 \
+              networkx==3.7 \
+              confluent_kafka==2.16.2 \
+              matplotlib==3.11.2
 
-    ### Test of DEVSimPy (open, start simulation during 10 time step and close)
-    ### A single long-lived Xvfb is started per step instead of using
-    ### `xvfb-run -a` in a loop: creating/tearing down an X server for every
-    ### test is racy (GTK can initialize without a usable screen and crash
-    ### with SIGSEGV / exit code 139).
-    - name: Test DEVSimPy
-      env:
-        NO_AT_BRIDGE: "1" # avoid flaky AT-SPI accessibility bus
-      run: |
-        Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp -ac > /tmp/xvfb.log 2>&1 &
-        XVFB_PID=$!
-        trap 'kill $XVFB_PID 2>/dev/null || true' EXIT
+      - name: Install X server and WebView dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            xvfb \
+            x11-utils \
+            libgtk-3-0 \
+            libwebkit2gtk-4.1-0
 
-        # Wait until the X server actually accepts connections.
-        for _ in $(seq 1 50); do
-          xdpyinfo -display :99 > /dev/null 2>&1 && break
-          sleep 0.2
-        done
-        if ! xdpyinfo -display :99 > /dev/null 2>&1; then
-          cat /tmp/xvfb.log
-          exit 1
-        fi
-        export DISPLAY=:99
+      ### Test of DEVSimPy (open, start simulation during 10 time step and close)
+      ### A single long-lived Xvfb is started per step instead of using
+      ### `xvfb-run -a` in a loop: creating/tearing down an X server for every
+      ### test is racy (GTK can initialize without a usable screen and crash
+      ### with SIGSEGV / exit code 139).
+      - name: Test DEVSimPy
+        env:
+          NO_AT_BRIDGE: "1" # avoid flaky AT-SPI accessibility bus
+        run: |
+          Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp -ac > /tmp/xvfb.log 2>&1 &
+          XVFB_PID=$!
+          trap 'kill $XVFB_PID 2>/dev/null || true' EXIT
 
-        timeout --kill-after=10 180 python devsimpy/devsimpy.py examples/model0/model0.dsp 10 autostart autoclose
+          # Wait until the X server actually accepts connections.
+          for _ in $(seq 1 50); do
+            xdpyinfo -display :99 > /dev/null 2>&1 && break
+            sleep 0.2
+          done
+          if ! xdpyinfo -display :99 > /dev/null 2>&1; then
+            cat /tmp/xvfb.log
+            exit 1
+          fi
+          export DISPLAY=:99
 
-    ### Test of diag and sub frame
-    - name: Test DEVSimPy Frame and Dialog
-      env:
-        NO_AT_BRIDGE: "1" # avoid flaky AT-SPI accessibility bus
-      run: |
-        Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp -ac > /tmp/xvfb.log 2>&1 &
-        XVFB_PID=$!
-        trap 'kill $XVFB_PID 2>/dev/null || true' EXIT
+          timeout --kill-after=10 180 python devsimpy/devsimpy.py examples/model0/model0.dsp 10 autostart autoclose
 
-        # Wait until the X server actually accepts connections.
-        for _ in $(seq 1 50); do
-          xdpyinfo -display :99 > /dev/null 2>&1 && break
-          sleep 0.2
-        done
-        if ! xdpyinfo -display :99 > /dev/null 2>&1; then
-          cat /tmp/xvfb.log
-          exit 1
-        fi
-        export DISPLAY=:99
+      ### Test of diag and sub frame
+      - name: Test DEVSimPy Frame and Dialog
+        env:
+          NO_AT_BRIDGE: "1" # avoid flaky AT-SPI accessibility bus
+        run: |
+          Xvfb :99 -screen 0 1280x1024x24 -nolisten tcp -ac > /tmp/xvfb.log 2>&1 &
+          XVFB_PID=$!
+          trap 'kill $XVFB_PID 2>/dev/null || true' EXIT
 
-        cd tests
+          # Wait until the X server actually accepts connections.
+          for _ in $(seq 1 50); do
+            xdpyinfo -display :99 > /dev/null 2>&1 && break
+            sleep 0.2
+          done
+          if ! xdpyinfo -display :99 > /dev/null 2>&1; then
+            cat /tmp/xvfb.log
+            exit 1
+          fi
+          export DISPLAY=:99
 
-        FILES=(
-          test_checkergui.py
-          test_connectdialog.py
-          test_detachedframe.py
-          test_diagramconstantsdialog.py
-          test_editor.py
-          test_findgui.py
-          test_ftpgui.py
-          test_htmlwindow.py
-          test_importlibrary.py
-          test_labelgui.py
-          test_preferencesgui.py
-          test_prioritygui.py
-          test_simulationgui.py
-          test_wizardgui.py
-          test_pluginsgui.py
-          test_wxpymail.py
-          test_aiprompterdialog.py
-          test_simpleframeeditor.py
-          test_yamlexportgui.py
-          test_spreadsheet.py
-          test_xmlmodule.py
-          test_standalonegui.py
-          test_theme.py
-        )
+          cd tests
 
-        failed=0
-        for file in "${FILES[@]}"; do
-          echo "::group::$file"
-          status=0
-          timeout --kill-after=10 180 python "$file" --autoclose || status=$?
-          # wxGTK occasionally segfaults at startup (exit code 139/134).
-          # Retry once on a fatal signal, but never hide a normal failure.
-          if [ "$status" -ge 128 ]; then
-            echo "::warning::$file crashed (exit code $status), retrying once"
+          FILES=(
+            test_checkergui.py
+            test_connectdialog.py
+            test_detachedframe.py
+            test_diagramconstantsdialog.py
+            test_editor.py
+            test_findgui.py
+            test_ftpgui.py
+            test_htmlwindow.py
+            test_importlibrary.py
+            test_labelgui.py
+            test_preferencesgui.py
+            test_prioritygui.py
+            test_simulationgui.py
+            test_wizardgui.py
+            test_pluginsgui.py
+            test_wxpymail.py
+            test_aiprompterdialog.py
+            test_simpleframeeditor.py
+            test_yamlexportgui.py
+            test_spreadsheet.py
+            test_xmlmodule.py
+            test_standalonegui.py
+            test_theme.py
+          )
+
+          failed=0
+          for file in "${FILES[@]}"; do
+            echo "::group::$file"
             status=0
             timeout --kill-after=10 180 python "$file" --autoclose || status=$?
-          fi
-          if [ "$status" -ne 0 ]; then
-            echo "::error::$file failed with exit code $status"
-            failed=1
-          fi
-          echo "::endgroup::"
-        done
-        # setup-miniconda appends "set -eo pipefail" to ~/.bash_profile.
-        # With errexit active, an explicit exit in this login shell runs
-        # Ubuntu's ~/.bash_logout (clear_console) whose non-interactive
-        # failure would override the script exit status with 1.
-        set +e
-        exit $failed
+            # wxGTK occasionally segfaults at startup (exit code 139/134).
+            # Retry once on a fatal signal, but never hide a normal failure.
+            if [ "$status" -ge 128 ]; then
+              echo "::warning::$file crashed (exit code $status), retrying once"
+              status=0
+              timeout --kill-after=10 180 python "$file" --autoclose || status=$?
+            fi
+            if [ "$status" -ne 0 ]; then
+              echo "::error::$file failed with exit code $status"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          # setup-miniconda appends "set -eo pipefail" to ~/.bash_profile.
+          # With errexit active, an explicit exit in this login shell runs
+          # Ubuntu's ~/.bash_logout (clear_console) whose non-interactive
+          # failure would override the script exit status with 1.
+          set +e
+          exit $failed
 
-    ### Upload test results
-    - name: Upload Artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: ubuntu-test-results
-        path: ./ubuntu-test-results/
+      ### Upload test results
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ubuntu-test-results
+          path: ./ubuntu-test-results/
