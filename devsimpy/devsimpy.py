@@ -207,6 +207,36 @@ def CreateNewModelButton(parent, handler):
 	return button
 
 
+def CreateDarkModeStatusButton(parent, handler):
+	"""Create the dark mode icon toggle for the status bar."""
+
+	button = wx.BitmapToggleButton(
+		parent,
+		wx.NewIdRef(),
+		load_and_resize_image("dark.png"),
+		size=(20, 20),
+		style=wx.BORDER_NONE,
+	)
+	button.SetToolTip(_("Dark mode"))
+	button.SetValue(bool(getattr(builtins, "DARK_MODE", False)))
+	button.Bind(wx.EVT_TOGGLEBUTTON, handler)
+	return button
+
+
+def PositionDarkModeStatusButton(statusbar, button):
+	"""Place the dark mode toggle at the bottom-right of the status bar."""
+
+	if statusbar is None or button is None:
+		return
+	rect = statusbar.GetFieldRect(2)
+	if rect.width <= 0 or rect.height <= 0:
+		return
+	button_width, button_height = button.GetSize()
+	x = rect.x + max(rect.width - button_width - 3, 0)
+	y = rect.y + max((rect.height - button_height) // 2, 0)
+	button.SetPosition((x, y))
+
+
 if sys.platform == "win32":
     import ctypes
 
@@ -661,6 +691,23 @@ class MainApplication(wx.Frame):
 		self.statusbar = self.CreateStatusBar(1, wx.STB_SIZEGRIP)
 		self.statusbar.SetFieldsCount(3)
 		self.statusbar.SetStatusWidths([-2, -5, -1])
+		self.statusbar.Bind(wx.EVT_SIZE, self.OnStatusBarSize)
+
+		### dark mode toggle, bottom right of the status bar
+		self.dark_mode_button = CreateDarkModeStatusButton(self.statusbar, self.OnDarkMode)
+		self.PlaceDarkModeButton()
+		wx.CallAfter(self.PlaceDarkModeButton)
+
+	def OnStatusBarSize(self, event):
+		"""Keep status bar controls aligned when the status bar is resized."""
+		self.PlaceDarkModeButton()
+		event.Skip()
+
+	def PlaceDarkModeButton(self):
+		"""Place the dark mode toggle at the bottom-right of the status bar."""
+		PositionDarkModeStatusButton(
+			getattr(self, "statusbar", None), getattr(self, "dark_mode_button", None)
+		)
 
 	def MakeMenu(self):
 		"""Make main menu."""
@@ -878,17 +925,8 @@ class MainApplication(wx.Frame):
 		for i in (3, 8, 12, 17, 21, 23):
 			tb.InsertSeparator(i)
 
-		### dark mode toggle and green "+ New Model" button, pushed to the right side of the toolbar
+		### stretchable space and green "+ New Model" button on the right side of the toolbar
 		tb.AddStretchableSpace()
-		tb.AddTool(
-			Menu.ID_DARK_MODE,
-			"",
-			load_and_resize_image("dark.png"),
-			shortHelp=_("Dark mode"),
-			kind=wx.ITEM_CHECK,
-		)
-		tb.ToggleTool(Menu.ID_DARK_MODE, bool(getattr(builtins, "DARK_MODE", False)))
-
 		self.new_model_button = CreateNewModelButton(tb, self.OnNewModel)
 		tb.AddControl(self.new_model_button)
 
@@ -939,7 +977,6 @@ class MainApplication(wx.Frame):
 		self.Bind(wx.EVT_TOOL, self.OnDownWard, id=ID_DOWNWARD)
 
 		self.Bind(wx.EVT_TOOL, self.OnShowToolbarHelp, id=ID_TOOLBAR_INFO)
-		self.Bind(wx.EVT_TOOL, self.OnDarkMode, id=Menu.ID_DARK_MODE)
 		tb.Realize()
 
 		# self.SetToolBar(tb)
@@ -2709,7 +2746,11 @@ class MainApplication(wx.Frame):
 	def OnDarkMode(self, event):
 		"""Enable or disable the dark theme."""
 
-		enabled = bool(event.IsChecked())
+		event_object = event.GetEventObject() if event is not None else None
+		if isinstance(event_object, wx.ToggleButton):
+			enabled = bool(event_object.GetValue())
+		else:
+			enabled = bool(event.IsChecked())
 		builtins.DARK_MODE = enabled
 
 		try:

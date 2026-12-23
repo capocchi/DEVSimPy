@@ -720,7 +720,7 @@ def _restore_styled_text(editor):
 
 ###
 def RefreshMenuChecks():
-	"""Keep the checkable 'Dark mode' menu item in sync with the theme."""
+	"""Keep the checkable 'Dark mode' menu item and status button in sync with the theme."""
 
 	try:
 		import Menu
@@ -743,12 +743,12 @@ def RefreshMenuChecks():
 				except Exception:  # noqa: S110
 					pass
 		try:
-			toolbar = window.GetToolBar() if isinstance(window, wx.Frame) else None
+			dark_button = getattr(window, "dark_mode_button", None)
 		except Exception:
-			toolbar = None
-		if toolbar is not None:
+			dark_button = None
+		if dark_button is not None and hasattr(dark_button, "SetValue"):
 			try:
-				toolbar.ToggleTool(Menu.ID_DARK_MODE, _dark)
+				dark_button.SetValue(bool(_dark))
 			except Exception:  # noqa: S110
 				pass
 
