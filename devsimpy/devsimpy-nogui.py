@@ -994,8 +994,7 @@ def load_ai_ses_file(path):
 		metadata = payload
 	else:
 		try:
-			with open(path, encoding="utf-8") as stream:
-				raw = stream.read()
+			raw = ses_module.read_ses_file(path)
 		except OSError as error:
 			raise ValueError(
 				_("SES file '{path}' cannot be read: {error}").format(

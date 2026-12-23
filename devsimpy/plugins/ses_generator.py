@@ -4928,6 +4928,12 @@ def has_ses_entry(archive):
 		return False
 
 
+def read_ses_file(path):
+	"""Return the text stored in the SES JSON file ``path``."""
+	with open(path, "r", encoding="utf-8") as stream:
+		return stream.read()
+
+
 def read_ses(archive):
 	"""Return the SES payload stored in ``archive``, or None."""
 	if not is_model_archive(archive):
