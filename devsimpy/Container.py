@@ -2447,7 +2447,10 @@ if getattr(builtins, "GUI_FLAG", True):
 
 			### if right clic on canvas
 			# parent = self if isinstance(obj, Menu.ShapeCanvasPopupMenu) else getTopLevelWindow().GetControlNotebook().GetTree()
-			parent = obj.GetWindow()
+			get_window = getattr(obj, "GetWindow", None)
+			parent = get_window() if get_window is not None else None
+			if parent is None:
+				parent = self
 			gmwiz = ShapeCanvas.StartWizard(parent)
 
 			return gmwiz
@@ -2467,8 +2470,15 @@ if getattr(builtins, "GUI_FLAG", True):
 			"""New model menu has been pressed. Wizard is instanciate."""
 
 			### mouse positions
-			xwindow, ywindow = wx.GetMousePosition()
-			xm, ym = self.ScreenToClient(wx.Point(int(xwindow), int(ywindow)))
+			event_object = event.GetEventObject() if event is not None else None
+			if event_object is not None and hasattr(event_object, "GetWindow"):
+				### canvas popup menu: create the model at the mouse position
+				xwindow, ywindow = wx.GetMousePosition()
+				xm, ym = self.ScreenToClient(wx.Point(int(xwindow), int(ywindow)))
+			else:
+				### toolbar button: create the model at the centre of the visible canvas
+				width, height = self.GetClientSize()
+				xm, ym = max(width // 2, 1), max(height // 2, 1)
 
 			gmwiz = self.OnStartWizard(event)
 
