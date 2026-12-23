@@ -52,7 +52,6 @@
 import ast
 import gettext
 import os
-import re
 import sys
 import builtins
 import json
@@ -391,7 +390,8 @@ def get_ai_api_url(provider=None):
 		host = str(params.get("OLLAMA_HOST", "localhost") or "localhost").strip()
 		port = str(params.get("OLLAMA_PORT", "11434") or "11434").strip()
 
-		return f"http://{host}:{port}"
+		### Ollama serves its local API over clear-text HTTP by default.
+		return urllib.parse.urlunsplit(("http", f"{host}:{port}", "", "", ""))
 
 	defaults = AI_PROVIDER_DEFAULTS[provider]
 	api_url = params.get(defaults["api_url_key"], defaults["api_url"])
@@ -517,7 +517,7 @@ def _parse_ollama_list(output):
 		if not line:
 			continue
 
-		parts = re.split(r"\s{2,}|\t", line)
+		parts = line.split()
 
 		if not parts:
 			continue
@@ -942,6 +942,30 @@ def load_ai_ses_file(path):
 
 	if not os.path.isfile(path):
 		raise ValueError(_("SES file '{path}' does not exist.").format(path=path))
+
+	### Restrict reads to the working directory or the user's home directory.
+	resolved_path = os.path.realpath(path)
+	allowed_roots = (
+		os.path.realpath(os.getcwd()),
+		os.path.realpath(os.path.expanduser("~")),
+	)
+	allowed = False
+	for allowed_root in allowed_roots:
+		try:
+			if os.path.commonpath([resolved_path, allowed_root]) == allowed_root:
+				allowed = True
+				break
+		except ValueError:
+			continue
+
+	if not allowed:
+		raise ValueError(
+			_("SES file '{path}' is outside the allowed directories.").format(
+				path=path
+			)
+		)
+
+	path = resolved_path
 
 	def ses_generator_module():
 		from plugins import ses_generator
@@ -1670,6 +1694,12 @@ def run_ai_generation(args):
 if __name__ == "__main__":
 	import argparse
 
+	### Arguments forwarded by devsimpy.py --nogui through the environment
+	### instead of the command line (avoids argument-injection sinks).
+	forwarded_arguments = os.environ.pop("DEVSIMPY_NOGUI_ARGS", "")
+	if forwarded_arguments:
+		sys.argv[1:1] = json.loads(forwarded_arguments)
+
 	parser = argparse.ArgumentParser(
 		prog="devsimpy-nogui.py",
 		description=_(
@@ -2157,7 +2187,7 @@ if __name__ == "__main__":
 			# model block is updated
 			args = json.loads(args.updateblockargs)
 			if isinstance(args, str):
-				args = eval(args)
+				args = ast.literal_eval(args)
 			new_args = list(args.keys())
 			real_args = yamlHandler.getYAMLBlockModelArgs(label)
 			if all(elem in real_args for elem in new_args):

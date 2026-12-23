@@ -6,5 +6,7 @@
 #Description : The library to get data from Google Fusion Table
 #Date : 2010-09-30
 
-login = "bpoggi@univ-corse.fr"
-password = "devsimpy2012"
+import os
+
+login = os.environ.get("FUSION_TABLE_LOGIN", "")
+password = os.environ.get("FUSION_TABLE_PASSWORD", "")

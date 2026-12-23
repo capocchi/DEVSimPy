@@ -568,14 +568,20 @@ class CoupledDEVS(BaseDEVS):
         if ((p1.hostDEVS.parent == self and p2.hostDEVS.parent == self) and
                 (p1.type() == 'OUTPORT' and p2.type() == 'INPORT')):
             if p1.hostDEVS is p2.hostDEVS:
-                raise DEVSException("In coupled model '%s', connecting ports" +
-                                    " '%s' and '%s' belong to the same model" +
-                                    " '%s'. " +
-                                    " Direct feedback coupling not allowed" % (
-                                    self.getModelFullName(),
-                                    p1.getPortFullName(),
-                                    p2.getPortFullName(),
-                                    p1.hostDEVS.getModelFullName()))
+                raise DEVSException(
+                    (
+                        "In coupled model '%s', connecting ports"
+                        " '%s' and '%s' belong to the same model"
+                        " '%s'. "
+                        " Direct feedback coupling not allowed"
+                    )
+                    % (
+                        self.getModelFullName(),
+                        p1.getPortFullName(),
+                        p2.getPortFullName(),
+                        p1.hostDEVS.getModelFullName(),
+                    )
+                )
             else:
                 self.IC.append( ( (p1.hostDEVS, p1), (p2.hostDEVS, p2) ) )
                 p1.outLine.append(p2)
@@ -597,10 +603,14 @@ class CoupledDEVS(BaseDEVS):
 
         # Other cases (illegal coupling):
         else:
-            raise DEVSException("Illegal coupling in coupled model '%s' " +
-                                "between ports '%s' and '%s'" % (
-                                self.getModelFullName(), p1.getPortFullName(),
-                                p2.getPortFullName()))
+            raise DEVSException(
+                ("Illegal coupling in coupled model '%s' " "between ports '%s' and '%s'")
+                % (
+                    self.getModelFullName(),
+                    p1.getPortFullName(),
+                    p2.getPortFullName(),
+                )
+            )
 
     def setGVT(self, GVT):
         """

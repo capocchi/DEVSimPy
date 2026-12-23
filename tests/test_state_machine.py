@@ -243,11 +243,18 @@ panel.settings["refresh_delay_ms"] = 200
 failures = []
 
 
+def _check(condition, message=""):
+    """Explicit test assertion that is not disabled by the -O flag."""
+
+    if not condition:
+        raise AssertionError(message)
+
+
 def edit_code() -> None:
     """Simulate a code edition, then wait for the debounced refresh."""
     try:
         editor.nb.SetSelection(titles.index(state_machine.TAB_TITLE))
-        assert panel.IsShown()
+        _check(panel.IsShown())
         source = other_code_page.GetValue().replace("2.0", "7.5")
         other_code_page.Replace(0, other_code_page.GetLength(), source)
     except Exception as error:
@@ -261,30 +268,30 @@ def edit_code() -> None:
 def check_auto_refresh() -> None:
     """Check that the graph was refreshed from the code without any button."""
     try:
-        assert panel.machine.error == "", panel.machine.error
+        _check(panel.machine.error == "", panel.machine.error)
         refreshed = {
             transition.sigma_code
             for transition in panel.machine.transitions
             if transition.target == "RUN"
         }
-        assert refreshed == {"7.5"}, refreshed
+        _check(refreshed == {"7.5"}, refreshed)
         print("State machine plug-in: automatic refresh OK")
 
         ### a phase with no transition lives in the graph only, and survives
         panel.machine.ensure_state("ORPHAN")
         panel.machine.dirty = True
         panel.apply_to_code(announce=False)
-        assert "ORPHAN" not in other_code_page.GetValue()
-        assert "ORPHAN" in panel.machine.states
-        assert panel.machine.pending_states == {"ORPHAN"}
+        _check("ORPHAN" not in other_code_page.GetValue())
+        _check("ORPHAN" in panel.machine.states)
+        _check(panel.machine.pending_states == {"ORPHAN"})
 
         ### adding a transition stores the phase in the code
         panel.machine.add_transition(
             state_machine.Transition(source="ORPHAN", target="WAIT", sigma_code="1.0")
         )
         panel.apply_to_code(announce=False)
-        assert "ORPHAN" in other_code_page.GetValue()
-        assert panel.machine.pending_states == set()
+        _check("ORPHAN" in other_code_page.GetValue())
+        _check(panel.machine.pending_states == set())
         print("State machine plug-in: phase storage OK")
 
         ### the AI assistant is greyed out and closed on the state machine tab
@@ -293,23 +300,23 @@ def check_auto_refresh() -> None:
         editor.toolbar.EnableTool(editor.ai.GetId(), True)
         if not editor.editor_splitter.IsSplit():
             editor.ToggleAIAssistantPanel(None)
-        assert editor.editor_splitter.IsSplit()
+        _check(editor.editor_splitter.IsSplit())
 
         editor.nb.SetSelection(0)
         editor.nb.SetSelection(titles.index(state_machine.TAB_TITLE))
 
-        assert not editor.ai_assistant_item.IsEnabled()
-        assert not editor.ai.IsEnabled()
-        assert not editor.toolbar.GetToolEnabled(editor.ai.GetId())
-        assert not editor.editor_splitter.IsSplit()
-        assert state_machine._("AI assistant disabled") in panel.status.GetLabel()
+        _check(not editor.ai_assistant_item.IsEnabled())
+        _check(not editor.ai.IsEnabled())
+        _check(not editor.toolbar.GetToolEnabled(editor.ai.GetId()))
+        _check(not editor.editor_splitter.IsSplit())
+        _check(state_machine._("AI assistant disabled") in panel.status.GetLabel())
         print("State machine plug-in: AI assistant disabled OK")
 
         ### back on the code tab the assistant is available again
         editor.nb.SetSelection(0)
-        assert editor.ai_assistant_item.IsEnabled()
-        assert editor.ai.IsEnabled()
-        assert editor.toolbar.GetToolEnabled(editor.ai.GetId())
+        _check(editor.ai_assistant_item.IsEnabled())
+        _check(editor.ai.IsEnabled())
+        _check(editor.toolbar.GetToolEnabled(editor.ai.GetId()))
     except Exception as error:
         failures.append(error)
         app.ExitMainLoop()
@@ -322,15 +329,15 @@ def check_auto_refresh() -> None:
 def check_ai_restored() -> None:
     """Check the assistant is restored, then disable the plug-in."""
     try:
-        assert editor.editor_splitter.IsSplit()
+        _check(editor.editor_splitter.IsSplit())
         print("State machine plug-in: AI assistant restored OK")
 
         ### disabling the plug-in removes the tab
         state_machine.UnConfig()
-        assert editor.nb.GetPageCount() == 1
-        assert state_machine.TAB_TITLE not in [
+        _check(editor.nb.GetPageCount() == 1)
+        _check(state_machine.TAB_TITLE not in [
             editor.nb.GetPageText(index) for index in range(editor.nb.GetPageCount())
-        ]
+        ])
     except Exception as error:
         failures.append(error)
     finally:

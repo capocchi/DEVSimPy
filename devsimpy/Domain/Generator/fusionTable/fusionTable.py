@@ -19,7 +19,7 @@ class Request:
 
 		### try connexion
 		try:
-			con = urllib.request.urlopen("http://173.194.32.32/") ### google
+			con = urllib.request.urlopen("https://173.194.32.32/") ### google
 			#con = urllib2.urlopen("http://www.google.fr")
 			#data = con.read()
 		except urllib.error.URLError:

@@ -255,7 +255,7 @@ class Simulator(object):
         else:
             raise DEVSException("Unkown model being simulated")
 
-        if self.allocator is not None and self.allocator.getTerminationTime() == 0.0:
+        if self.allocator is not None and abs(self.allocator.getTerminationTime()) < 1e-12:
             # It is a static allocator, so this can be done right now!
             allocs = self.allocator.allocate(self.model.componentSet, None, self.server.size, None)
             for model_id, location in list(allocs.items()):

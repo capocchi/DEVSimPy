@@ -24,9 +24,11 @@ RUN python3 -m venv /opt/devsimpy-env \
     && /opt/devsimpy-env/bin/pip install devsimpy wxpython
 
 # Configurer un mot de passe VNC (par défaut "password")
-RUN mkdir -p /root/.vnc \
-    && echo "password" | vncpasswd -f > /root/.vnc/passwd \
-    && chmod 600 /root/.vnc/passwd
+RUN useradd --create-home --shell /bin/bash devsimpy \
+    && mkdir -p /home/devsimpy/.vnc \
+    && echo "password" | vncpasswd -f > /home/devsimpy/.vnc/passwd \
+    && chmod 600 /home/devsimpy/.vnc/passwd \
+    && chown -R devsimpy:devsimpy /home/devsimpy
 
 # Configurer Supervisor pour gérer les services
 COPY supervisord.conf /etc/supervisor/conf.d/supervisord.conf
@@ -35,4 +37,5 @@ COPY supervisord.conf /etc/supervisor/conf.d/supervisord.conf
 EXPOSE 5901 6080
 
 # Lancer les services
+USER devsimpy
 CMD ["/usr/bin/supervisord", "-c", "/etc/supervisor/conf.d/supervisord.conf"]

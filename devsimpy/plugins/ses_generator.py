@@ -13297,7 +13297,7 @@ def _self_test():
 	### a streamed request is measured and its tokens are forwarded
 	run = LLMRun(label="test", model=adapter_model_name(StreamingAdapter()))
 	assert run.snapshot()["requests"] == 0
-	assert run.snapshot()["rate"] == 0.0
+	assert abs(run.snapshot()["rate"]) < 1e-12
 	assert "0.0 tok/s" not in metrics_text(run.snapshot())
 
 	### a request that did not stream yet shows no zero rate

@@ -407,13 +407,11 @@ class BrokerReceiverProxy(AbstractReceiverProxy):
             logger.info("Purged %d old messages from topic", purged)
         else:
             logger.info("No old messages to purge - topic is clean")
-        
-        return purged
 
         # After purging, reset consumer to beginning so new messages aren't missed
         # This is critical because purging removes messages that the consumer's offset points to
         self._reset_to_beginning()
-        
+
         return purged
 
     def _reset_to_beginning(self) -> None:

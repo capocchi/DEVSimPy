@@ -28,7 +28,7 @@ class To_Pusher(QuickScope):
 	"""
 
 	###
-	def __init__(self, app_id='178867', key='c2d255356f53779e6020', secret='9d41a54d45d25274df63', pusherChannel='mySimu'):
+	def __init__(self, app_id=None, key=None, secret=None, pusherChannel='mySimu'):
 		""" Constructor.
 
 			@param app_id  : PUSHER identifier
@@ -37,8 +37,14 @@ class To_Pusher(QuickScope):
 			@param channel : PUSHER channel identifier
 			@param event   : PUSHER event identifier
 
+			Credentials default to the PUSHER_APP_ID, PUSHER_KEY and
+			PUSHER_SECRET environment variables.
 		"""
 		QuickScope.__init__(self)
+
+		app_id = os.environ.get("PUSHER_APP_ID", "") if app_id is None else app_id
+		key = os.environ.get("PUSHER_KEY", "") if key is None else key
+		secret = os.environ.get("PUSHER_SECRET", "") if secret is None else secret
 
 		#decimal precision
 		getcontext().prec = 6

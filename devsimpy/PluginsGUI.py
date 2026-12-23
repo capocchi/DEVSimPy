@@ -474,7 +474,7 @@ class BlockPluginsList(CheckListCtrl):
 
 	def OnCheckItem(self, index, flag):
 		"""Item has been checked."""
-		self.DoChekItem(self, index)
+		self.DoChekItem(index)
 
 	# @BuzyCursorNotification
 	def Populate(self, model):

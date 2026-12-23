@@ -468,8 +468,9 @@ class SimStrategyKafkaMS4Me(DirectCouplingPyDEVSSimStrategy):
                         type(devs_msg).__name__,
                         devs_msg,
                     )
-                    assert isinstance(devs_msg, NextTime), \
+                    raise TypeError(
                         f"Expected NextTime for {label}, got {type(devs_msg).__name__}: {devs_msg}"
+                    )
                 logger.info("  Model %s: next=%s", label, model.timeNext)
 
             logger.info("Simulation loop starting (T=%s)...", T)
@@ -516,10 +517,11 @@ class SimStrategyKafkaMS4Me(DirectCouplingPyDEVSSimStrategy):
                     )
 
                 output_msgs = self._await_msgs_from_kafka(imminents_model)
-                assert all(
+                if not all(
                     isinstance(msg, ModelOutputMessage)
                     for msg in output_msgs.values()
-                )
+                ):
+                    raise TypeError("Expected ModelOutputMessage for every imminent model")
 
                 # STEP 2: routing outputs to destinations
                 logger.info("[2/4] Routing outputs to destinations...")
@@ -613,9 +615,10 @@ class SimStrategyKafkaMS4Me(DirectCouplingPyDEVSSimStrategy):
                     td_ext = self._await_msgs_from_kafka(
                         [self._workers.get(i).get_model() for i in externals_to_send]
                     )
-                    assert all(
+                    if not all(
                         isinstance(msg, TransitionDone) for msg in td_ext.values()
-                    )
+                    ):
+                        raise TypeError("Expected TransitionDone for external transitions")
                 else:
                     logger.info("  No outputs to route!")
 
@@ -628,9 +631,10 @@ class SimStrategyKafkaMS4Me(DirectCouplingPyDEVSSimStrategy):
                     )
 
                 td_int = self._await_msgs_from_kafka(imminents_model)
-                assert all(
+                if not all(
                     isinstance(msg, TransitionDone) for msg in td_int.values()
-                )
+                ):
+                    raise TypeError("Expected TransitionDone for internal transitions")
 
                 # Update tmin
                 all_next_times = [t.nextTime.t for t in td_int.values()] + [

@@ -30,7 +30,7 @@ class FTClient(object):
     """Fusion Table SQL API wrapper."""
   
     def __init__(self, auth_token):
-        self.ft_host = 'http://tables.googlelabs.com'
+        self.ft_host = 'https://tables.googlelabs.com'
         self.api_path = '/api/query'
         self.auth_token = auth_token
   

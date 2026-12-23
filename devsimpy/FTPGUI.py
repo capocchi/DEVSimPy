@@ -16,7 +16,7 @@
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
 """
 
-from ftplib import FTP, all_errors
+from ftplib import FTP_TLS, all_errors
 import wx
 import os
 
@@ -214,18 +214,21 @@ class FTPFrame(wx.Frame):
 			return
 
 		# Remove protocol prefix if present
-		ftpsite = ftpsite.replace("ftp://", "").replace("http://", "")
+		ftpsite = ftpsite.replace("ftps://", "").replace("ftp://", "").replace("https://", "").replace("http://", "")
 
 		self.statusbar.SetStatusText(_("Connecting..."))
 		self.statusbar.ShowProgress(True)
 
 		try:
-			self.ftp = FTP(ftpsite, timeout=10)
+			self.ftp = FTP_TLS(ftpsite, timeout=10)
 
 			if login and password:
 				response = self.ftp.login(login, password)
 			else:
 				response = self.ftp.login()  # Anonymous
+
+			### Upgrade the data connection to TLS.
+			self.ftp.prot_p()
 
 			self.statusbar.SetStatusText(_("Connected: ") + response)
 			self.statusbar.icon.SetBitmap(load_and_resize_image("connect_network.png"))

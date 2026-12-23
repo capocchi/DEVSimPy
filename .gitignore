@@ -95,7 +95,6 @@ local.properties
 *.pfx
 *.publishsettings
 .venv/
-uv.lock
 .clinerules/
 .codegraph/
 

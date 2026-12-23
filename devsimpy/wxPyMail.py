@@ -341,8 +341,7 @@ class SendMailWx(wx.Frame):
 					msg.attach(part)
 
 			# edit this to match your mail server (i.e. mail.myserver.com)
-			server = smtplib.SMTP("smtp.gmail.com", 587)
-			server.starttls()
+			server = smtplib.SMTP_SSL("smtp.gmail.com", 465)
 			
 			# open login dialog
 			dlg = LoginDlg(server)
@@ -351,15 +350,12 @@ class SendMailWx(wx.Frame):
 			if dlg.loggedIn:
 				dlg.Destroy()  # destroy the dialog
 				try:
-					failed = server.sendmail(From, To, msg.as_string())
+					server.sendmail(From, To, msg.as_string())
 					server.quit()
 					self.Close()  # close the program
 				except Exception as e:  
 					print("Error - send failed!")
 					print(e)
-				else:
-					if failed:
-						print("Failed:", failed)
 			else:
 				dlg.Destroy()
 
@@ -468,7 +464,6 @@ class LoginDlg(wx.Dialog):
 		try:
 			user = self.userTxt.GetValue()
 			pw = self.passwordTxt.GetValue()
-			self.server.starttls()
 			self.server.ehlo()
 			self.server.login(user, pw)
 			self.loggedIn = True

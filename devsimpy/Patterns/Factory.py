@@ -363,6 +363,13 @@ def simulator_factory(
 				"final_time": getattr(self.model, "FINAL_TIME", None),
 			}
 
+		def _consume_snapshot_error(self):
+			"""Return and clear the error raised by the snapshot capture."""
+
+			error = self.snapshot_error
+			self.snapshot_error = None
+			return error
+
 		def request_snapshot(self, timeout=15.0):
 			"""Suspend the simulation if needed and return its snapshot.
 
@@ -384,9 +391,8 @@ def simulator_factory(
 				self.snapshot_request.clear()
 				raise TimeoutError("the simulation did not reach a suspend point")
 
-			if self.snapshot_error is not None:
-				error = self.snapshot_error
-				self.snapshot_error = None
+			error = self._consume_snapshot_error()
+			if error is not None:
 				raise error
 
 			return self.snapshot_data

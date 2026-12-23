@@ -26,7 +26,6 @@ import copy
 import importlib
 import logging
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -685,10 +684,7 @@ class BrokerConfigDialog(wx.Dialog):
 		# Gather configuration
 		config = {}
 		for key, ctrl in self.config_controls.items():
-			if isinstance(ctrl, wx.CheckBox):
-				config[key] = ctrl.GetValue()
-			else:
-				config[key] = ctrl.GetValue()
+			config[key] = ctrl.GetValue()
 
 		# Test connection based on broker type
 		try:
@@ -2255,7 +2251,7 @@ class AIPanel(wx.Panel):
 			line = line.strip()
 			if not line or line.lower().startswith("model"):
 				continue
-			parts = re.split(r"\s{2,}|\t", line)
+			parts = line.split()
 			if parts:
 				models.append(parts[0].strip())
 		return models

@@ -24,7 +24,8 @@ sim = Simulator(model)
 #    It should return True to stop simulation, or Falso to continue.
 def terminate_whenStateIsReached(clock, model):
     return model.trafficLight.state.get() == "manual"
-    sim.setTerminationCondition(terminate_whenStateIsReached)
+
+sim.setTerminationCondition(terminate_whenStateIsReached)
 
 #    A termination time is prefered over a termination condition,
 #    as it is much simpler to use.

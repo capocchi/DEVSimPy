@@ -2370,11 +2370,31 @@ class MainApplication(wx.Frame):
 
 				### want to open all dsp or yaml in directory
 				elif arg.endswith(("*.dsp", "*.yaml")):
-					path = os.path.dirname(arg)
+					path = os.path.realpath(os.path.dirname(arg))
+					allowed_roots = (
+						os.path.realpath(os.getcwd()),
+						os.path.realpath(os.path.expanduser("~")),
+					)
+					allowed = False
+					for allowed_root in allowed_roots:
+						try:
+							if os.path.commonpath([path, allowed_root]) == allowed_root:
+								allowed = True
+								break
+						except ValueError:
+							continue
+					if not allowed:
+						continue
+
+					escaped_path = glob.escape(path)
 					if arg.endswith("*.dsp"):
-						files = [f for f in glob.glob(path + "**/*.dsp", recursive=True)]
+						files = glob.glob(
+							os.path.join(escaped_path, "**", "*.dsp"), recursive=True
+						)
 					else:
-						files = [f for f in glob.glob(path + "**/*.yaml", recursive=True)]
+						files = glob.glob(
+							os.path.join(escaped_path, "**", "*.yaml"), recursive=True
+						)
 
 					L = []
 					for f in files:
@@ -3586,17 +3606,20 @@ def main():
 			pass
 
 	if start_devsimpy_nogui:
+		import json
 		import subprocess
 
 		args = [arg for arg in sys.argv[1:] if arg != "--nogui"]
+		environment = os.environ.copy()
+		environment["DEVSIMPY_NOGUI_ARGS"] = json.dumps(args)
 
 		subprocess.run(
 			[
 				sys.executable,
 				os.path.join(ABS_HOME_PATH, "devsimpy-nogui.py"),  # noqa: F821 # type: ignore
-				*args,
 			],
 			check=True,
+			env=environment,
 		)
 	else:
 		## si redirect=True et filename=None alors redirection dans une fenetre

@@ -430,7 +430,7 @@ class Controller(BaseSimulator):
         self.model.undoDirectConnect()
         if isinstance(model, CoupledDEVS):
             for m in model.componentSet:
-                self.dsUnscheduleModel(m, False)
+                self.dsUnscheduleModel(m)
             for port in model.IPorts:
                 self.dsRemovePort(port)
             for port in model.OPorts:

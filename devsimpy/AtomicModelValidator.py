@@ -1043,12 +1043,15 @@ def _worker_check(job):
 	return result
 
 
-def _worker_main(argv):
-	"""Entry point of a validation worker process."""
-	if len(argv) < 2:
-		return 2
+def _worker_main():
+	"""Entry point of a validation worker process.
 
-	job_path, result_path = argv[0], argv[1]
+	The parent process starts the worker in its private temporary working
+	directory, so fixed file names are used instead of command-line paths.
+	"""
+
+	job_path = "job.pkl"
+	result_path = "result.json"
 
 	try:
 		with open(job_path, "rb") as stream:
@@ -1135,8 +1138,6 @@ def _run_worker_process(job, timeout):
 		command = [
 			sys.executable,
 			os.path.abspath(__file__),
-			job_path,
-			result_path,
 		]
 
 		try:
@@ -1359,4 +1360,4 @@ def _Translate(message):
 
 
 if __name__ == "__main__":
-	sys.exit(_worker_main(sys.argv[1:]))
+	sys.exit(_worker_main())

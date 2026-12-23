@@ -1554,7 +1554,7 @@ class OllamaDevsAdapter(DevsAIAdapter):
 				line = line.strip()
 				if not line or line.lower().startswith("model"):
 					continue
-				parts = re.split(r"\s{2,}|\t", line)
+				parts = line.split()
 				if parts:
 					models.append(parts[0].strip())
 

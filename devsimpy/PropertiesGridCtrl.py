@@ -887,7 +887,7 @@ class PropertiesGridCtrl(gridlib.Grid, Subject):
 			col = grid.XToCol(x)
 			table = grid.GetTable()
 
-			if (row, col) != prev_rowcol and row >= 0 and col >= 0:
+			if [row, col] != prev_rowcol and row >= 0 and col >= 0:
 				prev_rowcol[:] = [row, col]
 
 				hinttext = rowcolhintcallback(table.GetValue(row, col))
