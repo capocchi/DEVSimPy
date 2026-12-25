@@ -1172,6 +1172,7 @@ class EditionNotebook(wx.Notebook):
 		### bind the page
 		newPage.Bind(wx.EVT_KEY_DOWN, self.OnKeyDown)
 		newPage.Bind(wx.EVT_CHAR, self.parent.OnChar)
+		newPage.Bind(wx.stc.EVT_STC_MODIFIED, self.OnPageTextModified)
 
 		### add page
 		self.pages.append(newPage)
@@ -1571,6 +1572,1186 @@ class EditionNotebook(wx.Notebook):
 	def OnSelectAll(self, event):
 		"""Select all the text"""
 		self.GetCurrentPage().SelectAll()
+
+	###
+	def OnPageTextModified(self, event):
+		"""Invalidate the Experimental Frame result when the model code changes."""
+		try:
+			mod_type = event.GetModificationType()
+			if mod_type & (wx.stc.STC_MOD_INSERTTEXT | wx.stc.STC_MOD_DELETETEXT):
+				host = getattr(self, "parent", None)
+				panel = getattr(host, "experimental_frame_panel", None)
+				if panel is not None:
+					panel.notify_editor_modified(event.GetEventObject())
+		except Exception:  # noqa: S110
+			pass
+
+		event.Skip()
+
+
+def _same_editor_path(first, second):
+	"""Return True when two model paths refer to the same file."""
+	first = str(first or "")
+	second = str(second or "")
+	if not first or not second:
+		return False
+	first_path = os.path.normcase(os.path.normpath(first.replace("/", os.sep)))
+	second_path = os.path.normcase(os.path.normpath(second.replace("/", os.sep)))
+	return first_path == second_path
+
+
+def _editor_port_count(value):
+	"""Return a non-negative port count."""
+	try:
+		return max(0, int(value))
+	except (TypeError, ValueError):
+		return 0
+
+
+EXPERIMENTAL_FRAME_COMPONENT_NAMES = ("Generator", "Acceptor", "Transducer")
+
+
+def _editor_default_ef_components():
+	"""Return the deterministic Experimental Frame component code."""
+	import AtomicModelValidator as validator
+
+	return validator.deterministic_experimental_frame_components()
+
+
+def _editor_experimental_frame_error(components):
+	"""Return a readable error when ``components`` contains invalid Python."""
+	if not isinstance(components, dict):
+		return "The Experimental Frame component code is missing."
+
+	for name in EXPERIMENTAL_FRAME_COMPONENT_NAMES:
+		code = components.get(name)
+		if not isinstance(code, str) or not code.strip():
+			return f"The Experimental Frame {name} code is missing."
+		try:
+			compile(code, f"{name}.py", "exec")
+		except SyntaxError as error:
+			return (
+				f"Invalid Experimental Frame {name} code at line "
+				f"{error.lineno}: {error.msg}"
+			)
+
+	return ""
+
+
+def _editor_model_archive_path(block, python_path=""):
+	"""Return the ``.amd`` archive containing the model of a code block."""
+	parent = os.path.dirname(str(python_path or ""))
+	if parent and parent.lower().endswith(".amd") and zipfile.is_zipfile(parent):
+		return parent
+
+	model_path = str(getattr(block, "model_path", "") or "")
+	if model_path.lower().endswith(".amd") and zipfile.is_zipfile(model_path):
+		return model_path
+
+	return ""
+
+
+def _run_editor_experimental_frame(
+	snapshot,
+	stop_event=None,
+	store_ef=False,
+	duration=None,
+	timeout=None,
+	progress=None,
+	ef_components=None,
+	used_ai=None,
+):
+	"""Simulate an editor snapshot inside its Experimental Frame.
+
+	The current editor code is written to a temporary Python file so that
+	unsaved changes are used. The function has no wxPython dependency so it can
+	run in a background thread.
+	"""
+	import hashlib
+	import shutil
+	import tempfile
+	import time
+
+	import AtomicModelValidator as validator
+
+	model_info = dict((snapshot or {}).get("model_info") or {})
+	source = str((snapshot or {}).get("source") or "")
+	archive = str((snapshot or {}).get("archive") or "")
+	label = str(model_info.get("label") or "")
+
+	if not source.strip():
+		message = _("The atomic model has no source code to simulate.")
+		return {
+			"label": label,
+			"python_path": str(model_info.get("python_path") or ""),
+			"success": False,
+			"status": "failed",
+			"error": message,
+			"log": message,
+			"warnings": [],
+			"cache": "off",
+			"used_ai": False,
+			"structure": None,
+			"trace": {},
+			"trace_text": "",
+			"duration": float(duration or getattr(validator, "DEFAULT_DURATION", 10.0)),
+			"archive": archive,
+			"elapsed": 0.0,
+		}
+
+	class_name = validator.model_class_from_source(
+		source, fallback=label or "AtomicModel"
+	)
+	model_info["class_name"] = class_name
+	source_sha256 = hashlib.sha256(source.encode("utf-8")).hexdigest()
+	archive_source_sha256 = ""
+	archive_source_matches_editor = False
+
+	if archive and model_info.get("python_path"):
+		try:
+			archive_source_bytes = validator.model_python_source(
+				model_info["python_path"]
+			)
+			archive_source_sha256 = hashlib.sha256(archive_source_bytes).hexdigest()
+			archive_source_matches_editor = (
+				archive_source_sha256 == source_sha256
+				or archive_source_bytes.replace(b"\r\n", b"\n")
+				== source.encode("utf-8").replace(b"\r\n", b"\n")
+			)
+		except Exception:
+			archive_source_sha256 = ""
+			archive_source_matches_editor = False
+	work_directory = tempfile.mkdtemp(prefix="devsimpy_editor_ef_")
+
+	try:
+		file_name = f"{class_name}.py" if class_name.isidentifier() else "AtomicModel.py"
+		python_path = os.path.join(work_directory, file_name)
+
+		with open(python_path, "w", encoding="utf-8", newline="\n") as stream:
+			stream.write(source)
+
+		metadata = None
+		try:
+			metadata = validator.cached_experimental_frame(model_info)
+		except Exception:
+			metadata = None
+
+		metadata_matches = bool(
+			metadata and metadata.get("source_sha256") == source_sha256
+		)
+		defaults = validator.deterministic_experimental_frame_components()
+		provided_components = (
+			dict(ef_components) if isinstance(ef_components, dict) and ef_components else None
+		)
+
+		if provided_components is not None:
+			components = provided_components
+			component_error = _editor_experimental_frame_error(components)
+			if component_error:
+				return {
+					"label": label,
+					"python_path": str(model_info.get("python_path") or ""),
+					"success": False,
+					"status": "failed",
+					"error": component_error,
+					"log": component_error,
+					"warnings": [],
+					"cache": "off",
+					"used_ai": bool(used_ai),
+					"structure": None,
+					"trace": {},
+					"trace_text": "",
+					"duration": float(
+						duration or getattr(validator, "DEFAULT_DURATION", 10.0)
+					),
+					"archive": archive,
+					"elapsed": 0.0,
+				}
+			if (
+				metadata_matches
+				and metadata.get("ef_components") == components
+			):
+				cache_status = "hit"
+				used_ai_value = bool(metadata.get("used_ai"))
+			elif components == defaults:
+				cache_status = "generated"
+				used_ai_value = bool(used_ai)
+			else:
+				cache_status = "edited"
+				used_ai_value = bool(used_ai)
+		elif metadata_matches:
+			components = metadata.get("ef_components")
+			component_error = _editor_experimental_frame_error(components)
+			if component_error:
+				components = defaults
+				cache_status = "generated"
+				used_ai_value = False
+			else:
+				cache_status = "hit"
+				used_ai_value = bool(metadata.get("used_ai"))
+		else:
+			components = defaults
+			cache_status = "generated"
+			used_ai_value = False
+
+		if (
+			not isinstance(components, dict)
+			or not validator.experimental_frame_components_valid(components)
+		):
+			components = defaults
+			cache_status = "generated"
+			used_ai_value = False
+
+		components = dict(components)
+
+		run_info = dict(model_info)
+		run_info["python_path"] = python_path
+		### Keep the archive out of the worker cache lookup: the temporary
+		### file holds the current editor code and metadata is stored below.
+		run_info["archive"] = ""
+
+		duration_value = float(
+			duration or getattr(validator, "DEFAULT_DURATION", 10.0) or 10.0
+		)
+		timeout_value = float(
+			timeout or getattr(validator, "DEFAULT_TIMEOUT", 120.0) or 120.0
+		)
+
+		results = validator.run_deep_checks(
+			[run_info],
+			duration=duration_value,
+			timeout=timeout_value,
+			store_ef=False,
+			max_workers=1,
+			kernel=None,
+			strategy=None,
+			progress=progress,
+			use_ai=False,
+			stop_event=stop_event,
+			ef_components=components,
+			used_ai=used_ai_value,
+		)
+		result = (
+			dict(results[0])
+			if results
+			else {
+				"label": label,
+				"python_path": python_path,
+				"success": False,
+				"status": "failed",
+				"error": _("No simulation result was returned."),
+				"log": "",
+				"warnings": [],
+				"cache": cache_status,
+				"used_ai": used_ai_value,
+				"structure": None,
+				"trace": {},
+				"trace_text": "",
+				"duration": duration_value,
+				"archive": archive,
+				"elapsed": 0.0,
+			}
+		)
+
+		result["cache"] = cache_status
+		result["archive"] = archive
+		result["editor_source_sha256"] = source_sha256
+
+		if result.get("success") and store_ef and archive:
+			log_text = str(result.get("log") or "")
+			if archive_source_matches_editor and archive_source_sha256:
+				payload = validator.build_experimental_frame_metadata(
+					model_info,
+					components,
+					used_ai=used_ai_value,
+					duration=duration_value,
+					source_sha256=archive_source_sha256,
+				)
+				payload["created_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+
+				if validator.write_experimental_frame_metadata(archive, payload):
+					message = _("Experimental Frame stored in %s.") % archive
+				else:
+					message = _("Could not store the Experimental Frame in '%s'.") % archive
+					warnings = list(result.get("warnings") or [])
+					warnings.append(message)
+					result["warnings"] = warnings
+				result["log"] = f"{log_text}\n{message}" if log_text else message
+			else:
+				message = _(
+					"Experimental Frame not stored: save the model in '%s' "
+					"before storing its Experimental Frame."
+				) % archive
+				warnings = list(result.get("warnings") or [])
+				warnings.append(message)
+				result["warnings"] = warnings
+				result["log"] = f"{log_text}\n{message}" if log_text else message
+
+		return result
+	except Exception as error:
+		return {
+			"label": label,
+			"python_path": str(model_info.get("python_path") or ""),
+			"success": False,
+			"status": "failed",
+			"error": f"{type(error).__name__}: {error}",
+			"log": traceback.format_exc(),
+			"warnings": [],
+			"cache": "off",
+			"used_ai": False,
+			"structure": None,
+			"trace": {},
+			"trace_text": "",
+			"duration": float(duration or getattr(validator, "DEFAULT_DURATION", 10.0)),
+			"archive": archive,
+			"elapsed": 0.0,
+		}
+	finally:
+		shutil.rmtree(work_directory, ignore_errors=True)
+
+
+class ExperimentalFramePanel(wx.Panel):
+	"""Bottom-docked Experimental Frame preview and simulation panel."""
+
+	def __init__(self, parent, editor_host=None):
+		super().__init__(parent)
+		self.editor_host = editor_host
+		self._busy = False
+		self._stop_event = None
+		self._stale = False
+		self._result = None
+		self._snapshot = None
+		self._last_source_sha256 = ""
+		self._current_structure = None
+		self._ef_components_override = None
+		self._ef_components_loaded = None
+		self._ef_components_used_ai = False
+		self._ef_code_component = EXPERIMENTAL_FRAME_COMPONENT_NAMES[0]
+		self._ef_code_drafts = {}
+		self._ef_model_key = None
+		self.SetMinSize((-1, 140))
+
+		main_sizer = wx.BoxSizer(wx.VERTICAL)
+		header = wx.BoxSizer(wx.HORIZONTAL)
+
+		self.title_label = wx.StaticText(self, label=_("Experimental Frame"))
+		title_font = self.title_label.GetFont()
+		title_font.SetWeight(wx.FONTWEIGHT_BOLD)
+		self.title_label.SetFont(title_font)
+		header.Add(self.title_label, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 8)
+
+		self.status_label = wx.StaticText(
+			self,
+			label=_("No Experimental Frame simulation yet."),
+		)
+		header.Add(self.status_label, 1, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 8)
+
+		self.store_ef_checkbox = wx.CheckBox(self, label=_("Store in .amd"))
+		self.store_ef_checkbox.SetToolTip(
+			_("Store the validated Experimental Frame in the model archive")
+		)
+		self.store_ef_checkbox.SetValue(True)
+		self.store_ef_checkbox.Disable()
+		header.Add(
+			self.store_ef_checkbox,
+			0,
+			wx.ALIGN_CENTER_VERTICAL | wx.RIGHT,
+			8,
+		)
+
+		self.progress_indicator = wx.ActivityIndicator(
+			self,
+			wx.NewIdRef(),
+			size=(20, 20),
+		)
+		self.progress_indicator.Hide()
+		header.Add(
+			self.progress_indicator,
+			0,
+			wx.ALIGN_CENTER_VERTICAL | wx.RIGHT,
+			4,
+		)
+
+		self.run_button = wx.Button(self, label=_("Run Experimental Frame"))
+		self.run_button.Bind(wx.EVT_BUTTON, self._on_run)
+		header.Add(self.run_button, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+
+		self.stop_button = wx.Button(self, label=_("Stop"))
+		self.stop_button.Bind(wx.EVT_BUTTON, self._on_stop)
+		self.stop_button.Disable()
+		header.Add(self.stop_button, 0, wx.ALIGN_CENTER_VERTICAL)
+
+		content_sizer = wx.BoxSizer(wx.HORIZONTAL)
+
+		preview_box = wx.BoxSizer(wx.VERTICAL)
+		preview_box.Add(
+			wx.StaticText(self, label=_("Experimental Frame structure")),
+			0,
+			wx.BOTTOM,
+			2,
+		)
+		self.preview_panel = None
+		try:
+			from CoupledStructurePreview import StructurePreviewPanel
+
+			self.preview_panel = StructurePreviewPanel(self)
+			self.preview_panel.SetMessage(
+				_(
+					"Run the Experimental Frame to display the frame and its "
+					"simulation result."
+				)
+			)
+			preview_box.Add(self.preview_panel, 1, wx.EXPAND)
+		except Exception as error:
+			preview_box.Add(
+				wx.StaticText(
+					self,
+					label=_("Experimental Frame preview unavailable: %s") % error,
+				),
+				1,
+				wx.EXPAND,
+			)
+
+		output_box = wx.BoxSizer(wx.VERTICAL)
+		self.output_notebook = wx.Notebook(self)
+
+		result_page = wx.Panel(self.output_notebook)
+		result_sizer = wx.BoxSizer(wx.VERTICAL)
+		self.log_ctrl = wx.TextCtrl(
+			result_page,
+			style=wx.TE_MULTILINE | wx.TE_READONLY | wx.HSCROLL,
+		)
+		self.log_ctrl.SetValue(_("No simulation result yet."))
+		result_sizer.Add(self.log_ctrl, 1, wx.EXPAND)
+		result_page.SetSizer(result_sizer)
+
+		trace_page = wx.Panel(self.output_notebook)
+		trace_sizer = wx.BoxSizer(wx.VERTICAL)
+		self.trace_ctrl = wx.TextCtrl(
+			trace_page,
+			style=wx.TE_MULTILINE | wx.TE_READONLY | wx.HSCROLL,
+		)
+		self.trace_ctrl.SetValue(_("No simulation trace yet."))
+		trace_sizer.Add(self.trace_ctrl, 1, wx.EXPAND)
+		trace_page.SetSizer(trace_sizer)
+
+		code_page = wx.Panel(self.output_notebook)
+		code_sizer = wx.BoxSizer(wx.VERTICAL)
+		code_header = wx.BoxSizer(wx.HORIZONTAL)
+		code_header.Add(
+			wx.StaticText(code_page, label=_("Experimental Frame model:")),
+			0,
+			wx.ALIGN_CENTER_VERTICAL | wx.RIGHT,
+			4,
+		)
+		self.ef_component_choice = wx.Choice(
+			code_page,
+			choices=list(EXPERIMENTAL_FRAME_COMPONENT_NAMES),
+		)
+		self.ef_component_choice.SetSelection(0)
+		self.ef_component_choice.Bind(wx.EVT_CHOICE, self._on_ef_component_changed)
+		code_header.Add(
+			self.ef_component_choice,
+			0,
+			wx.ALIGN_CENTER_VERTICAL | wx.RIGHT,
+			8,
+		)
+		self.apply_ef_code_button = wx.Button(code_page, label=_("Apply code"))
+		self.apply_ef_code_button.Bind(wx.EVT_BUTTON, self._on_apply_ef_code)
+		code_header.Add(
+			self.apply_ef_code_button,
+			0,
+			wx.ALIGN_CENTER_VERTICAL | wx.RIGHT,
+			4,
+		)
+		self.reset_ef_code_button = wx.Button(code_page, label=_("Reset to default"))
+		self.reset_ef_code_button.Bind(wx.EVT_BUTTON, self._on_reset_ef_code)
+		code_header.Add(
+			self.reset_ef_code_button,
+			0,
+			wx.ALIGN_CENTER_VERTICAL | wx.RIGHT,
+			8,
+		)
+		self.ef_code_status_label = wx.StaticText(code_page, label="")
+		code_header.Add(self.ef_code_status_label, 1, wx.ALIGN_CENTER_VERTICAL)
+		code_sizer.Add(
+			code_header,
+			0,
+			wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP,
+			4,
+		)
+		self.ef_code_editor = None
+		try:
+			self.ef_code_editor = CodeEditor(code_page)
+			code_sizer.Add(self.ef_code_editor, 1, wx.EXPAND | wx.ALL, 4)
+		except Exception as error:
+			code_sizer.Add(
+				wx.StaticText(
+					code_page,
+					label=_("Experimental Frame code editor unavailable: %s") % error,
+				),
+				1,
+				wx.EXPAND | wx.ALL,
+				4,
+			)
+		code_page.SetSizer(code_sizer)
+
+		self.output_notebook.AddPage(result_page, _("Simulation result"))
+		self.output_notebook.AddPage(trace_page, _("Simulation trace"))
+		self.output_notebook.AddPage(code_page, _("Experimental Frame code"))
+		output_box.Add(self.output_notebook, 1, wx.EXPAND)
+
+		content_sizer.Add(preview_box, 3, wx.EXPAND | wx.RIGHT, 6)
+		content_sizer.Add(output_box, 2, wx.EXPAND)
+
+		main_sizer.Add(header, 0, wx.EXPAND | wx.ALL, 4)
+		main_sizer.Add(
+			content_sizer,
+			1,
+			wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM,
+			4,
+		)
+		self.SetSizer(main_sizer)
+
+		defaults = self._default_ef_components()
+		if defaults and self.ef_code_editor is not None:
+			self._ef_components_loaded = dict(defaults)
+			self.ef_code_editor.SetValue(
+				str(defaults.get(self._ef_code_component, ""))
+			)
+
+	def _RunOnUi(self, callback, *args):
+		"""Run ``callback`` on the GUI thread."""
+		if threading.current_thread() is threading.main_thread():
+			callback(*args)
+		else:
+			wx.CallAfter(callback, *args)
+
+	def _model_block(self):
+		return getattr(self.editor_host, "cb", None)
+
+	def _model_page(self):
+		nb = getattr(self.editor_host, "nb", None)
+		if nb is None:
+			return None
+
+		block = self._model_block()
+		model_path = str(getattr(block, "python_path", "") or "")
+
+		if model_path:
+			for index in range(nb.GetPageCount()):
+				page = nb.GetPage(index)
+				if not isinstance(page, EditionFile):
+					continue
+				if _same_editor_path(page.GetFilename(), model_path):
+					return page
+			return None
+
+		current = nb.GetCurrentPage()
+		if isinstance(current, EditionFile):
+			return current
+		return None
+
+	def is_model_page(self, page):
+		"""Return True when ``page`` is the atomic model source page."""
+		if not isinstance(page, EditionFile):
+			return False
+		block = self._model_block()
+		model_path = str(getattr(block, "python_path", "") or "")
+		if not model_path:
+			return True
+		return _same_editor_path(page.GetFilename(), model_path)
+
+	def _model_snapshot(self):
+		import hashlib
+
+		import AtomicModelValidator as validator
+
+		block = self._model_block()
+		if block is None:
+			return None
+
+		page = self._model_page()
+		python_path = str(getattr(block, "python_path", "") or "")
+		if not python_path and page is not None:
+			python_path = str(page.GetFilename() or "")
+		if not python_path:
+			return None
+
+		source = ""
+		if page is not None:
+			source = page.GetValue()
+		else:
+			try:
+				source = validator.model_python_source(python_path).decode(
+					"utf-8", errors="replace"
+				)
+			except Exception:
+				source = ""
+
+		label = str(getattr(block, "label", "") or "")
+		if not label:
+			label = os.path.splitext(os.path.basename(python_path))[0]
+		raw_args = getattr(block, "args", None)
+		archive = _editor_model_archive_path(block, python_path)
+		model_info = {
+			"label": label,
+			"python_path": python_path,
+			"archive": archive,
+			"inputs": _editor_port_count(getattr(block, "input", 0)),
+			"outputs": _editor_port_count(getattr(block, "output", 0)),
+			"args": dict(raw_args) if isinstance(raw_args, dict) else {},
+		}
+
+		if source.strip():
+			class_name = validator.model_class_from_source(
+				source, fallback=label or "AtomicModel"
+			)
+		else:
+			class_name = validator.model_class_name(
+				python_path, fallback=label or "AtomicModel"
+			)
+		if class_name:
+			model_info["class_name"] = class_name
+
+		source_sha256 = (
+			hashlib.sha256(source.encode("utf-8")).hexdigest() if source else ""
+		)
+		return {
+			"model_info": model_info,
+			"source": source,
+			"source_sha256": source_sha256,
+			"archive": archive,
+		}
+
+	def _preview_components(self, model_info, source_sha256):
+		import AtomicModelValidator as validator
+
+		metadata = None
+		try:
+			metadata = validator.cached_experimental_frame(model_info)
+		except Exception:
+			metadata = None
+
+		if (
+			metadata
+			and metadata.get("source_sha256") == source_sha256
+			and validator.experimental_frame_components_valid(
+				metadata.get("ef_components")
+			)
+		):
+			return dict(metadata["ef_components"]), bool(metadata.get("used_ai"))
+
+		return validator.deterministic_experimental_frame_components(), False
+
+	def _default_ef_components(self):
+		try:
+			return dict(_editor_default_ef_components())
+		except Exception:
+			return {}
+
+	def _snapshot_model_key(self, snapshot):
+		if not isinstance(snapshot, dict):
+			return None
+		model_info = snapshot.get("model_info") or {}
+		label = str(model_info.get("label") or "")
+		python_path = str(model_info.get("python_path") or "")
+		if python_path:
+			python_path = os.path.normcase(
+				os.path.normpath(python_path.replace("/", os.sep))
+			)
+		return (label, python_path)
+
+	def _adopt_model_snapshot(self, snapshot):
+		key = self._snapshot_model_key(snapshot)
+		if key is None:
+			return
+		if self._ef_model_key is not None and key != self._ef_model_key:
+			self._ef_components_override = None
+			self._ef_components_loaded = None
+			self._ef_components_used_ai = False
+			self._ef_code_drafts = {}
+		self._ef_model_key = key
+
+	def _active_ef_components(self, snapshot=None):
+		import AtomicModelValidator as validator
+
+		snapshot = snapshot or self._model_snapshot() or self._snapshot
+		self._adopt_model_snapshot(snapshot)
+
+		if isinstance(self._ef_components_override, dict) and (
+			validator.experimental_frame_components_valid(
+				self._ef_components_override
+			)
+		):
+			return dict(self._ef_components_override), bool(
+				self._ef_components_used_ai
+			)
+
+		if snapshot is None:
+			return self._default_ef_components(), False
+
+		components, used_ai = self._preview_components(
+			snapshot.get("model_info") or {},
+			snapshot.get("source_sha256", ""),
+		)
+		if not validator.experimental_frame_components_valid(components):
+			components = self._default_ef_components()
+			used_ai = False
+		self._ef_components_used_ai = bool(used_ai)
+		return dict(components), bool(used_ai)
+
+	def _selected_ef_component_name(self):
+		choice = getattr(self, "ef_component_choice", None)
+		if choice is not None:
+			selected = choice.GetStringSelection()
+			if selected in EXPERIMENTAL_FRAME_COMPONENT_NAMES:
+				return selected
+			index = choice.GetSelection()
+			if 0 <= index < len(EXPERIMENTAL_FRAME_COMPONENT_NAMES):
+				return EXPERIMENTAL_FRAME_COMPONENT_NAMES[index]
+		return self._ef_code_component
+
+	def _set_ef_code_status(self, message):
+		try:
+			if self and not self.IsBeingDeleted() and self.ef_code_status_label:
+				self.ef_code_status_label.SetLabel(str(message or ""))
+		except Exception:  # noqa: S110
+			pass
+
+	def _load_ef_code_component(self, name, components=None):
+		components = (
+			dict(components)
+			if isinstance(components, dict)
+			else dict(self._ef_components_loaded or {})
+		)
+		code = self._ef_code_drafts.get(name, components.get(name, ""))
+		if self.ef_code_editor is not None:
+			self.ef_code_editor.SetValue(str(code or ""))
+
+	def _sync_ef_code_editor(self, components, force=False):
+		components = dict(components or {})
+		changed = force or self._ef_components_loaded != components
+		self._ef_components_loaded = dict(components)
+		if changed:
+			self._ef_code_drafts = {}
+			name = self._selected_ef_component_name()
+			self._ef_code_component = name
+			self._load_ef_code_component(name, components)
+
+	def _rebuild_preview_for_components(self, components):
+		import AtomicModelValidator as validator
+
+		snapshot = self._model_snapshot() or self._snapshot
+		self._snapshot = snapshot
+		if snapshot is None:
+			return False
+		try:
+			structure = validator.build_experimental_frame_structure(
+				snapshot.get("model_info") or {}, components
+			)
+		except Exception as error:
+			message = _("Unable to build the Experimental Frame: %s") % error
+			if self.preview_panel is not None:
+				self.preview_panel.SetMessage(message)
+			self._set_status(message)
+			return False
+		self._current_structure = structure
+		if self.preview_panel is not None:
+			self.preview_panel.SetStructure(structure)
+		return True
+
+	def _on_ef_component_changed(self, event=None):
+		previous = self._ef_code_component
+		if self.ef_code_editor is not None:
+			self._ef_code_drafts[previous] = self.ef_code_editor.GetValue()
+		name = self._selected_ef_component_name()
+		self._ef_code_component = name
+		components = self._ef_components_loaded
+		if not components:
+			components, _used_ai = self._active_ef_components()
+			self._ef_components_loaded = dict(components)
+		self._load_ef_code_component(name, components)
+		self._set_ef_code_status(_("Viewing %s code.") % name)
+		if event is not None:
+			event.Skip()
+
+	def _on_apply_ef_code(self, event=None):
+		name = self._selected_ef_component_name()
+		if self.ef_code_editor is None:
+			self._set_ef_code_status(
+				_("The Experimental Frame code editor is unavailable.")
+			)
+			return False
+		code = self.ef_code_editor.GetValue()
+		if not str(code or "").strip():
+			message = _("The Experimental Frame %s code is empty.") % name
+			self._set_ef_code_status(message)
+			self._set_status(message)
+			return False
+		try:
+			compile(str(code), f"{name}.py", "exec")
+		except SyntaxError as error:
+			message = _(
+				"Invalid Experimental Frame %s code at line %s: %s"
+			) % (name, error.lineno, error.msg)
+			self._set_ef_code_status(message)
+			self._set_status(message)
+			return False
+
+		base_components, used_ai = self._active_ef_components()
+		components = dict(base_components or self._default_ef_components())
+		components[name] = str(code)
+		error = _editor_experimental_frame_error(components)
+		if error:
+			self._set_ef_code_status(error)
+			self._set_status(error)
+			return False
+
+		self._ef_components_override = dict(components)
+		self._ef_components_used_ai = bool(used_ai)
+		self._ef_components_loaded = dict(components)
+		self._ef_code_drafts.pop(name, None)
+		self._ef_code_component = name
+		if not self._rebuild_preview_for_components(components):
+			return False
+		self._stale = True
+		self._set_ef_code_status(_("Applied %s code.") % name)
+		self._set_status(
+			_(
+				"Experimental Frame code updated. Run the Experimental Frame "
+				"to simulate the current code."
+			)
+		)
+		if event is not None:
+			event.Skip()
+		return True
+
+	def _on_reset_ef_code(self, event=None):
+		name = self._selected_ef_component_name()
+		defaults = self._default_ef_components()
+		if not defaults:
+			self._set_ef_code_status(
+				_("No default Experimental Frame code is available.")
+			)
+			return False
+		base_components, used_ai = self._active_ef_components()
+		components = dict(base_components or defaults)
+		components[name] = defaults.get(name, "")
+		error = _editor_experimental_frame_error(components)
+		if error:
+			self._set_ef_code_status(error)
+			self._set_status(error)
+			return False
+
+		self._ef_components_override = dict(components)
+		self._ef_components_used_ai = bool(used_ai)
+		self._ef_components_loaded = dict(components)
+		self._ef_code_drafts.pop(name, None)
+		self._ef_code_component = name
+		self._load_ef_code_component(name, components)
+		if not self._rebuild_preview_for_components(components):
+			return False
+		self._stale = True
+		self._set_ef_code_status(_("Reset %s code to default.") % name)
+		self._set_status(
+			_(
+				"Experimental Frame code updated. Run the Experimental Frame "
+				"to simulate the current code."
+			)
+		)
+		if event is not None:
+			event.Skip()
+		return True
+
+	def _set_status(self, message):
+		try:
+			if self and not self.IsBeingDeleted() and self.status_label:
+				self.status_label.SetLabel(str(message or ""))
+				self.status_label.SetToolTip(str(message or ""))
+		except Exception:  # noqa: S110
+			pass
+
+	def RefreshPreview(self, snapshot=None):
+		"""Display the Experimental Frame structure of the current model."""
+		import AtomicModelValidator as validator
+
+		snapshot = snapshot or self._model_snapshot()
+		self._snapshot = snapshot
+		self._adopt_model_snapshot(snapshot)
+
+		if snapshot is None:
+			if self.preview_panel is not None:
+				self.preview_panel.SetMessage(
+					_("Open an atomic model code block to display its Experimental Frame.")
+				)
+			self._set_status(_("No atomic model to validate."))
+			self.run_button.Disable()
+			self.store_ef_checkbox.Disable()
+			return None
+
+		model_info = snapshot["model_info"]
+		archive = snapshot.get("archive") or ""
+		self.run_button.Enable()
+		self.store_ef_checkbox.Enable(bool(archive))
+
+		try:
+			components, _used_ai = self._active_ef_components(snapshot)
+			structure = validator.build_experimental_frame_structure(
+				model_info, components
+			)
+		except Exception as error:
+			if self.preview_panel is not None:
+				self.preview_panel.SetMessage(
+					_("Unable to build the Experimental Frame: %s") % error
+				)
+			return None
+
+		self._current_structure = structure
+		if self.preview_panel is not None:
+			self.preview_panel.SetStructure(structure)
+		self._sync_ef_code_editor(components)
+
+		if not self._busy and not self._stale and self._result is None:
+			self._set_status(
+				_("Experimental Frame ready. Run it to simulate the atomic model.")
+			)
+		return structure
+
+	def activate(self):
+		"""Refresh the panel when it is shown."""
+		self._snapshot = self._model_snapshot()
+		self.RefreshPreview(self._snapshot)
+		if self._snapshot is not None and not self._busy:
+			model_info = self._snapshot["model_info"]
+			if self._result is None:
+				self.log_ctrl.SetValue(
+					_(
+						"No simulation result for '%s'. Click 'Run Experimental Frame'."
+					)
+					% model_info.get("label", "")
+				)
+				self.trace_ctrl.SetValue(
+					_(
+						"No simulation trace for '%s'. Click 'Run Experimental "
+						"Frame'."
+					)
+					% model_info.get("label", "")
+				)
+
+	def notify_editor_modified(self, page=None):
+		"""Mark the previous simulation result as outdated."""
+		if page is not None and not self.is_model_page(page):
+			return
+		self._stale = True
+		self._set_status(
+			_(
+				"Code changed. Run the Experimental Frame to simulate the "
+				"current code."
+			)
+		)
+
+	def _on_progress(self, message):
+		message = str(message or "")
+		if message:
+			self._set_status(message)
+
+	def _apply_result(self, result, snapshot=None):
+		if result is None:
+			result = {}
+		if snapshot is not None:
+			self._last_source_sha256 = snapshot.get("source_sha256", "")
+
+		self._result = result
+		self._stale = False
+
+		if result.get("structure"):
+			self._current_structure = result["structure"]
+			if self.preview_panel is not None:
+				self.preview_panel.SetStructure(result["structure"])
+		elif self.preview_panel is not None and self.preview_panel.GetLayout() is None:
+			error = result.get("error") or result.get("status") or ""
+			self.preview_panel.SetMessage(
+				_("No Experimental Frame available: %s") % error
+			)
+
+		log_text = str(result.get("log") or result.get("error") or "")
+		self.log_ctrl.SetValue(log_text)
+		trace_text = str(result.get("trace_text") or "")
+		if not trace_text:
+			error = str(result.get("error") or result.get("status") or "")
+			trace_text = _("No simulation trace available.")
+			if error:
+				trace_text = f"{trace_text}\n{error}"
+		self.trace_ctrl.SetValue(trace_text)
+
+		status = str(result.get("status") or "")
+		if result.get("success"):
+			message = _("Simulation succeeded")
+			if result.get("cache") == "hit":
+				message += _(" (cached Experimental Frame)")
+			if result.get("used_ai"):
+				message += _(" (AI Experimental Frame)")
+			elapsed = result.get("elapsed")
+			if elapsed:
+				message += f" ({elapsed} s)"
+			self._set_status(message)
+		elif status == "cancelled":
+			self._set_status(_("Simulation stopped."))
+		else:
+			error = result.get("error") or status or _("unknown error")
+			self._set_status(_("Simulation failed: %s") % error)
+
+	def _current_source_sha256(self):
+		snapshot = self._model_snapshot()
+		return snapshot.get("source_sha256", "") if snapshot else ""
+
+	def RunExperimentalFrame(
+		self,
+		duration=None,
+		timeout=None,
+		store_ef=None,
+		stop_event=None,
+		progress=None,
+		snapshot=None,
+	):
+		"""Run the Experimental Frame on the current editor code.
+
+		This method is synchronous and safe to call from tests. The GUI
+		button runs it in a background thread and marshals updates to the UI.
+		"""
+		snapshot = snapshot or self._model_snapshot()
+		if snapshot is not None:
+			self._snapshot = snapshot
+
+		if snapshot is None:
+			message = _(
+				"No atomic model is available to simulate in an Experimental Frame."
+			)
+			result = {
+				"success": False,
+				"status": "failed",
+				"error": message,
+				"log": message,
+				"warnings": [],
+				"cache": "off",
+				"used_ai": False,
+				"structure": None,
+				"trace": {},
+				"trace_text": "",
+				"archive": "",
+				"duration": float(duration or 10.0),
+				"elapsed": 0.0,
+			}
+			self._RunOnUi(self._apply_result, result, snapshot)
+			return result
+
+		if store_ef is None:
+			store_ef = bool(
+				self.store_ef_checkbox.IsEnabled()
+				and self.store_ef_checkbox.GetValue()
+			)
+
+		if progress is None:
+
+			def progress(**kwargs):
+				message = str(kwargs.get("message") or "")
+				if message:
+					self._RunOnUi(self._on_progress, message)
+
+		ef_components, ef_used_ai = self._active_ef_components(snapshot)
+		result = _run_editor_experimental_frame(
+			snapshot,
+			stop_event=stop_event,
+			store_ef=bool(store_ef),
+			duration=duration,
+			timeout=timeout,
+			progress=progress,
+			ef_components=ef_components,
+			used_ai=ef_used_ai,
+		)
+		self._RunOnUi(self._apply_result, result, snapshot)
+		return result
+
+	def _on_run(self, event):
+		if self._busy:
+			return
+
+		snapshot = self._model_snapshot()
+		if snapshot is None:
+			self.activate()
+			return
+
+		self._busy = True
+		self._stop_event = threading.Event()
+		stop_event = self._stop_event
+		source_sha256 = snapshot.get("source_sha256", "")
+
+		self.run_button.Disable()
+		self.stop_button.Enable()
+		self.progress_indicator.Show()
+		self.progress_indicator.Start()
+		self._set_status(_("Running the Experimental Frame..."))
+		self.Layout()
+
+		def worker():
+			try:
+				result = self.RunExperimentalFrame(
+					stop_event=stop_event,
+					snapshot=snapshot,
+				)
+			except Exception as error:
+				result = {
+					"success": False,
+					"status": "failed",
+					"error": f"{type(error).__name__}: {error}",
+					"log": traceback.format_exc(),
+					"warnings": [],
+					"cache": "off",
+					"used_ai": False,
+					"structure": None,
+					"trace": {},
+					"trace_text": "",
+					"archive": snapshot.get("archive", ""),
+					"elapsed": 0.0,
+				}
+				self._RunOnUi(self._apply_result, result, snapshot)
+			finally:
+				wx.CallAfter(self._on_run_finished, source_sha256)
+
+		threading.Thread(
+			target=worker,
+			name="EditorExperimentalFrame",
+			daemon=True,
+		).start()
+
+	def _on_stop(self, event):
+		if self._busy and self._stop_event is not None:
+			self._stop_event.set()
+			self.stop_button.Disable()
+			self._set_status(_("Stopping the Experimental Frame simulation..."))
+
+	def _on_run_finished(self, source_sha256):
+		if not self or self.IsBeingDeleted():
+			return
+		self._busy = False
+		self._stop_event = None
+		self.run_button.Enable()
+		self.stop_button.Disable()
+		self.progress_indicator.Stop()
+		self.progress_indicator.Hide()
+		self.Layout()
+
+		current_sha256 = self._current_source_sha256()
+		if current_sha256 and source_sha256 and current_sha256 != source_sha256:
+			self._stale = True
+			self._set_status(
+				_(
+					"Code changed since the simulation. Run the Experimental "
+					"Frame again."
+				)
+			)
+
 
 class AIEditorAssistantPanel(wx.Panel, AI_SessionMixin):
 	"""Bottom-docked Ask/Build assistant for the active code editor."""
@@ -3242,6 +4423,13 @@ class Base:
 			_("Show or hide the AI assistant panel"),
 			wx.ITEM_CHECK,
 		)
+		self.experimental_frame_item = wx.MenuItem(
+			view,
+			wx.NewIdRef(),
+			_("Experimental Frame Panel"),
+			_("Show or hide the Experimental Frame and simulation result panel"),
+			wx.ITEM_CHECK,
+		)
 		self.clear_ai_sessions_item = wx.MenuItem(
 			view,
 			wx.NewIdRef(),
@@ -3250,6 +4438,7 @@ class Base:
 		)
 		view.Append(showStatusBar)
 		view.Append(self.ai_assistant_item)
+		view.Append(self.experimental_frame_item)
 		view.Append(self.clear_ai_sessions_item)
 
 		### ------------------------------------------------------------------
@@ -3281,6 +4470,11 @@ class Base:
 		self.Bind(wx.EVT_MENU, self.nb.OnDelete, id=delete.GetId())
 		self.Bind(wx.EVT_MENU, self.nb.OnSelectAll, id=select.GetId())
 		self.Bind(wx.EVT_MENU, self.ToggleAIAssistantPanel, id=self.ai_assistant_item.GetId())
+		self.Bind(
+			wx.EVT_MENU,
+			self.ToggleExperimentalFramePanel,
+			id=self.experimental_frame_item.GetId(),
+		)
 		self.Bind(wx.EVT_MENU, self.OnClearAISessions, id=self.clear_ai_sessions_item.GetId())
 		self.Bind(wx.EVT_MENU, self.ToggleStatusBar, id=showStatusBar.GetId())
 		self.Bind(wx.EVT_MENU, self.OnAbout, id=about.GetId())
@@ -3313,6 +4507,30 @@ class Base:
 		self.Layout()
 		if panel.IsShown():
 			panel.prompt_input.SetFocus()
+
+	def ToggleExperimentalFramePanel(self, event=None):
+		"""Show or hide the Experimental Frame and simulation result panel."""
+		panel = getattr(self, "experimental_frame_panel", None)
+		splitter = getattr(self, "experimental_frame_splitter", None)
+		if panel is None or splitter is None:
+			return
+
+		if splitter.IsSplit():
+			splitter.Unsplit(panel)
+			panel.Hide()
+		else:
+			panel.activate()
+			panel.Show()
+			splitter.SetMinimumPaneSize(120)
+			splitter.SetSashGravity(0.68)
+			height = splitter.GetClientSize().height
+			sash_position = max(160, height - 300)
+			if not splitter.SplitHorizontally(
+				self.editor_splitter, panel, sash_position
+			):
+				panel.Hide()
+		self.experimental_frame_item.Check(splitter.IsSplit())
+		self.Layout()
 
 	def OnClearAISessions(self, event):
 		"""Delete AI assistant sessions stored in the current .amd/.cmd model."""
@@ -3911,14 +5129,25 @@ class EditorPanel(Base, wx.Panel):
 		sizer = wx.BoxSizer(wx.VERTICAL)
 
 		### create notebook
-		self.editor_splitter = wx.SplitterWindow(
+		self.experimental_frame_splitter = wx.SplitterWindow(
 			self, wx.NewIdRef(), style=wx.SP_LIVE_UPDATE | wx.SP_3DSASH
+		)
+		self.editor_splitter = wx.SplitterWindow(
+			self.experimental_frame_splitter,
+			wx.NewIdRef(),
+			style=wx.SP_LIVE_UPDATE | wx.SP_3DSASH,
 		)
 		self.nb = EditionNotebook(self.editor_splitter, wx.NewIdRef(), style=wx.CLIP_CHILDREN)
 		self.nb.parent = self
 		self.ai_assistant_panel = AIEditorAssistantPanel(self.editor_splitter, editor_host=self)
 		self.ai_assistant_panel.Hide()
 		self.editor_splitter.Initialize(self.nb)
+		self.experimental_frame_panel = ExperimentalFramePanel(
+			self.experimental_frame_splitter,
+			editor_host=self,
+		)
+		self.experimental_frame_panel.Hide()
+		self.experimental_frame_splitter.Initialize(self.editor_splitter)
 		### create juste for the bind of action (save,...) of the toolbar - Warning it must stay here !
 		self.menuBar = self.CreateMenu()
 		### create toolbar
@@ -3928,7 +5157,7 @@ class EditorPanel(Base, wx.Panel):
 
 		### add toolbar and notebook
 		sizer.Add(self.toolbar, 0, wx.ALL | wx.ALIGN_LEFT | wx.EXPAND)
-		sizer.Add(self.editor_splitter, 1, wx.EXPAND)
+		sizer.Add(self.experimental_frame_splitter, 1, wx.EXPAND)
 
 		### set sizer and layout of panel
 		self.SetSizer(sizer)
@@ -3963,14 +5192,25 @@ class EditorFrame(Base, wx.Frame):
 		)
 
 		### Create notebook
-		self.editor_splitter = wx.SplitterWindow(
+		self.experimental_frame_splitter = wx.SplitterWindow(
 			self, wx.NewIdRef(), style=wx.SP_LIVE_UPDATE | wx.SP_3DSASH
+		)
+		self.editor_splitter = wx.SplitterWindow(
+			self.experimental_frame_splitter,
+			wx.NewIdRef(),
+			style=wx.SP_LIVE_UPDATE | wx.SP_3DSASH,
 		)
 		self.nb = EditionNotebook(self.editor_splitter, wx.NewIdRef(), style=wx.CLIP_CHILDREN)
 		self.nb.parent = self
 		self.ai_assistant_panel = AIEditorAssistantPanel(self.editor_splitter, editor_host=self)
 		self.ai_assistant_panel.Hide()
 		self.editor_splitter.Initialize(self.nb)
+		self.experimental_frame_panel = ExperimentalFramePanel(
+			self.experimental_frame_splitter,
+			editor_host=self,
+		)
+		self.experimental_frame_panel.Hide()
+		self.experimental_frame_splitter.Initialize(self.editor_splitter)
 
 		### create menu, toolbar and statusbar for the frame
 		self.menuBar = self.CreateMenu()
@@ -3981,7 +5221,7 @@ class EditorFrame(Base, wx.Frame):
 		self.toolbar = self.CreateTB(self.CreateToolBar(wx.TB_HORIZONTAL | wx.NO_BORDER))
 		self.SetToolBar(self.toolbar)
 		sizer = wx.BoxSizer(wx.VERTICAL)
-		sizer.Add(self.editor_splitter, 1, wx.EXPAND)
+		sizer.Add(self.experimental_frame_splitter, 1, wx.EXPAND)
 		self.SetSizer(sizer)
 
 		### binding

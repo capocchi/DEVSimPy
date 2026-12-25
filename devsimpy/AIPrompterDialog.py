@@ -18,6 +18,7 @@ import wx
 import os
 import sys
 import builtins
+import hashlib
 
 import gettext
 
@@ -111,6 +112,9 @@ class AIPrompterDialog(wx.Dialog):
 		self.model_json = None
 		# validated structure of a newly created coupled model
 		self.coupled_model = None
+		# Experimental Frame metadata validated for the generated atomic model
+		self.experimental_frame_metadata = None
+		self.experimental_frame_components = None
 		# local documents whose text is added to the prompt
 		self.attachments = []
 		self._generation_active = False
@@ -281,6 +285,7 @@ class AIPrompterDialog(wx.Dialog):
 
 		### structure-only mode: no atomic model code is generated
 		self.structure_only_check = None
+		self.experimental_frame_check = None
 
 		if self.model_kind == "coupled":
 			self.structure_only_check = wx.CheckBox(
@@ -298,6 +303,28 @@ class AIPrompterDialog(wx.Dialog):
 			)
 			prompt_box.Add(
 				self.structure_only_check,
+				flag=wx.LEFT | wx.RIGHT | wx.BOTTOM,
+				border=5,
+			)
+		elif self.editor is None:
+			### AI Code Generator for the next atomic model: build and
+			### validate an Experimental Frame around the generated model.
+			self.experimental_frame_check = wx.CheckBox(
+				prompt_static,
+				label=_("Create and validate an Experimental Frame"),
+			)
+			self.experimental_frame_check.SetValue(False)
+			self.experimental_frame_check.SetToolTip(
+				_(
+					"Automatically generate an Experimental Frame (Generator, "
+					"Acceptor and Transducer) for the atomic model, validate "
+					"it by simulation until it succeeds, and store the frame "
+					"in the .amd archive. Use Stop to abort validation."
+				)
+			)
+			self.experimental_frame_checkbox = self.experimental_frame_check
+			prompt_box.Add(
+				self.experimental_frame_check,
 				flag=wx.LEFT | wx.RIGHT | wx.BOTTOM,
 				border=5,
 			)
@@ -540,12 +567,18 @@ class AIPrompterDialog(wx.Dialog):
 				"     - 'Create a queue model with FIFO behavior'\n"
 				"     - 'Generate a sensor model that samples data'\n"
 				"     - 'Build a controller with PID algorithm'\n\n"
-				"3. Buttons:\n"
+				"3. Experimental Frame:\n"
+				"   • Check 'Create and validate an Experimental Frame' to\n"
+				"     generate a Generator/Acceptor/Transducer frame, simulate the\n"
+				"     model inside it until validation succeeds, and store the\n"
+				"     validated frame in the .amd archive\n"
+				"   • Use Stop to abort the validation at any time\n\n"
+				"4. Buttons:\n"
 				"   • Send to AI: Generate the model from your prompt\n"
 				"   • Apply: Accept the generated code\n"
 				"   • Download JSON: Save the model as JSON file\n"
 				"   • Cancel: Close without saving\n\n"
-				"4. Attached Files:\n"
+				"5. Attached Files:\n"
 				"   • Use 'Attach files...' to add TXT or PDF documents\n"
 				"   • Their text is extracted locally and added to the prompt\n"
 				"   • Scanned PDFs need OCR before they can be attached\n\n"
@@ -925,6 +958,24 @@ class AIPrompterDialog(wx.Dialog):
 		self.generated_code = self.code_text.GetValue().strip()
 
 		if self.generated_code:  # Only close if there's non-empty input
+			if self.experimental_frame_metadata is not None:
+				metadata = dict(self.experimental_frame_metadata)
+				current_digest = hashlib.sha256(
+					self.generated_code.encode("utf-8")
+				).hexdigest()
+
+				if (
+					not self._experimental_frame_enabled()
+					or metadata.get("source_sha256") != current_digest
+				):
+					### The code changed after validation: do not store a stale frame.
+					self.experimental_frame_metadata = None
+					self.experimental_frame_components = None
+				elif self.archive_path:
+					self._store_experimental_frame_metadata(
+						self.archive_path, metadata
+					)
+
 			self.EndModal(wx.ID_OK)
 
 	def on_insert(self, event):
@@ -963,6 +1014,8 @@ class AIPrompterDialog(wx.Dialog):
 		self._pending_prompt = prompt
 		self._generation_active = True
 		self._stop_event.clear()
+		self.experimental_frame_metadata = None
+		self.experimental_frame_components = None
 		self.send_button.Enable(False)
 		self.send_button.SetLabel(_("Processing..."))
 		self.stop_button.Enable(True)
@@ -973,6 +1026,8 @@ class AIPrompterDialog(wx.Dialog):
 		self.clear_attachments_button.Enable(False)
 		if self.structure_only_check is not None:
 			self.structure_only_check.Enable(False)
+		if self.experimental_frame_check is not None:
+			self.experimental_frame_check.Enable(False)
 		if hasattr(self, "download_json_button"):
 			self.download_json_button.Enable(False)
 		self.trace_text.SetValue(_("Starting request...\n"))
@@ -993,7 +1048,10 @@ class AIPrompterDialog(wx.Dialog):
 
 	def _generate_in_background(self, prompt, code):
 		model_json = None
+		experimental_frame_metadata = None
 		stop_event = self._stop_event
+		self.experimental_frame_metadata = None
+		self.experimental_frame_components = None
 		try:
 			on_token = lambda token: wx.CallAfter(self._append_trace, token)
 
@@ -1119,6 +1177,18 @@ class AIPrompterDialog(wx.Dialog):
 				modified_code = self.adapter.generate_model_code(
 					model_json, on_token=on_token, stop_event=stop_event
 				)
+				if not stop_event.is_set() and self._experimental_frame_enabled():
+					validated = self._validate_experimental_frame(
+						prompt,
+						modified_code,
+						model_json,
+						on_token,
+						stop_event,
+					)
+					if validated is None:
+						wx.CallAfter(self._finish_generation, None, None, None, True)
+						return
+					modified_code, model_json, experimental_frame_metadata = validated
 			else:
 				full_prompt = self.adapter.modify_model_part_prompt(code, prompt)
 				wx.CallAfter(self._append_trace, _("\nGenerating code...\n"))
@@ -1139,12 +1209,341 @@ class AIPrompterDialog(wx.Dialog):
 			if stop_event.is_set():
 				wx.CallAfter(self._finish_generation, None, None, None, True)
 			else:
-				wx.CallAfter(self._finish_generation, modified_code, model_json, None)
+				wx.CallAfter(
+					self._finish_generation,
+					modified_code,
+					model_json,
+					None,
+					False,
+					experimental_frame_metadata,
+				)
 		except Exception as error:
 			if stop_event.is_set():
 				wx.CallAfter(self._finish_generation, None, None, None, True)
 			else:
 				wx.CallAfter(self._finish_generation, None, model_json, error)
+
+	@staticmethod
+	def _store_experimental_frame_metadata(archive_path, payload):
+		"""Store the validated Experimental Frame metadata in an archive."""
+		if not archive_path or not isinstance(payload, dict):
+			return False
+
+		import AtomicModelValidator as validator
+
+		components = payload.get("ef_components")
+
+		if not validator.experimental_frame_components_valid(components):
+			return False
+
+		return validator.write_experimental_frame_metadata(archive_path, payload)
+
+	def _experimental_frame_enabled(self):
+		"""Return True when the Experimental Frame option is checked."""
+		if self.model_kind == "coupled" or self.editor is not None:
+			return False
+
+		check = getattr(self, "experimental_frame_check", None)
+		return bool(check is not None and check.GetValue())
+
+	@staticmethod
+	def _atomic_port_counts(model_json, default_inputs=1, default_outputs=1):
+		"""Return the input/output port counts declared by the model JSON."""
+		specifications = (
+			model_json.get("specifications") if isinstance(model_json, dict) else None
+		)
+
+		if not isinstance(specifications, dict):
+			specifications = {}
+
+		def port_count(key, default):
+			value = specifications.get(key)
+
+			try:
+				return max(0, int(value))
+			except (TypeError, ValueError):
+				return default
+
+		return (
+			port_count("input_port", default_inputs),
+			port_count("output_port", default_outputs),
+		)
+
+	def _experimental_frame_repair_prompt(self, prompt, code, error):
+		"""Return the prompt asking the AI to fix a model that failed validation."""
+		return _(
+			"The atomic DEVSimPy model generated for the following request failed "
+			"validation with its Experimental Frame.\n\n"
+			"Request:\n{prompt}\n\n"
+			"Current generated code:\n{code}\n\n"
+			"Validation error:\n{error}\n\n"
+			"Correct the atomic model specification and code so that simulating it "
+			"with a Generator, Acceptor and Transducer Experimental Frame succeeds. "
+			"Return the complete corrected model specification."
+		).format(prompt=prompt, code=code, error=error)
+
+	def _validate_experimental_frame(
+		self,
+		prompt,
+		code,
+		model_json,
+		on_token,
+		stop_event,
+	):
+		"""Create an Experimental Frame and validate the model by simulation.
+
+		The frame is generated with the selected AI provider (falling back to
+		the deterministic components when needed) and the model is simulated
+		inside it. On failure the AI is asked to correct the model and the
+		validation is retried until it succeeds or the user stops it.
+
+		Returns:
+			tuple | None: ``(code, model_json, metadata)`` once the simulation
+			succeeds, or ``None`` when the user stopped the validation.
+		"""
+		import shutil
+		import tempfile
+		import time
+
+		import AtomicModelValidator as validator
+
+		active_code = str(code or "").strip()
+		active_model_json = model_json if isinstance(model_json, dict) else {}
+		attempt = 0
+
+		while not stop_event.is_set():
+			attempt += 1
+			work_directory = tempfile.mkdtemp(prefix="devsimpy_ai_ef_")
+			error_text = ""
+
+			try:
+				specifications = active_model_json.get("specifications")
+				if not isinstance(specifications, dict):
+					specifications = {}
+
+				fallback_name = (
+					self.model_name
+					or specifications.get("model_name")
+					or "AtomicModel"
+				)
+				class_name = validator.model_class_from_source(
+					active_code, fallback=str(fallback_name or "AtomicModel")
+				)
+				label = str(
+					specifications.get("model_name")
+					or self.model_name
+					or class_name
+				)
+				inputs, outputs = self._atomic_port_counts(
+					active_model_json,
+					self.inputs if self.inputs is not None else 1,
+					self.outputs if self.outputs is not None else 1,
+				)
+				file_name = (
+					f"{class_name}.py"
+					if class_name.isidentifier()
+					else "AtomicModel.py"
+				)
+				python_path = os.path.join(work_directory, file_name)
+
+				with open(
+					python_path, "w", encoding="utf-8", newline="\n"
+				) as stream:
+					stream.write(active_code)
+
+				model_info = {
+					"label": label,
+					"python_path": python_path,
+					"archive": "",
+					"inputs": inputs,
+					"outputs": outputs,
+					"args": {},
+					"class_name": class_name,
+				}
+
+				wx.CallAfter(
+					self._append_trace,
+					_("\nGenerating the Experimental Frame with AI...\n"),
+				)
+				components, used_ai = validator.generate_experimental_frame_components(
+					adapter=self.adapter,
+					coupled_name=f"{class_name}ExperimentalFrame",
+					on_token=on_token,
+					stop_event=stop_event,
+				)
+
+				if stop_event.is_set():
+					return None
+
+				frame_source = _("AI") if used_ai else _("deterministic fallback")
+				wx.CallAfter(
+					self._append_trace,
+					_("\nExperimental Frame generated ({source}).\n").format(
+						source=frame_source
+					),
+				)
+				wx.CallAfter(
+					self._append_trace,
+					_(
+						"\nValidating the model with the Experimental Frame "
+						"(attempt {attempt})...\n"
+					).format(attempt=attempt),
+				)
+				duration = float(
+					getattr(validator, "DEFAULT_DURATION", 10.0) or 10.0
+				)
+				timeout = float(
+					getattr(validator, "DEFAULT_TIMEOUT", 120.0) or 120.0
+				)
+
+				def report_progress(**kwargs):
+					message = str(kwargs.get("message") or "")
+					if message:
+						wx.CallAfter(
+							self._append_trace, "\n" + message + "\n"
+						)
+
+				results = validator.run_deep_checks(
+					[model_info],
+					duration=duration,
+					timeout=timeout,
+					store_ef=False,
+					max_workers=1,
+					kernel=None,
+					strategy=None,
+					progress=report_progress,
+					use_ai=False,
+					stop_event=stop_event,
+					ef_components=components,
+					used_ai=used_ai,
+				)
+
+				if stop_event.is_set():
+					return None
+
+				result = results[0] if results else None
+
+				if result is None:
+					error_text = _("No validation result was returned.")
+				elif result.get("status") == "cancelled":
+					return None
+				elif result.get("success"):
+					payload = validator.build_experimental_frame_metadata(
+						model_info,
+						components,
+						used_ai=used_ai,
+						duration=duration,
+						source_sha256=hashlib.sha256(
+							active_code.encode("utf-8")
+						).hexdigest(),
+					)
+					payload["created_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+
+					wx.CallAfter(
+						self._append_trace,
+						_(
+							"\nExperimental Frame simulation succeeded. "
+							"The model is validated.\n"
+						),
+					)
+					return active_code, active_model_json, payload
+				else:
+					error_text = str(
+						result.get("error")
+						or result.get("status")
+						or _("Validation failed.")
+					)
+					log_text = str(result.get("log") or "")
+					excerpt = log_text[-2000:] if len(log_text) > 2000 else log_text
+					wx.CallAfter(
+						self._append_trace,
+						_(
+							"\nExperimental Frame simulation failed "
+							"(attempt {attempt}): {error}\n"
+						).format(attempt=attempt, error=error_text),
+					)
+
+					if excerpt.strip():
+						wx.CallAfter(
+							self._append_trace,
+							_("Simulation log excerpt:\n{log}\n").format(
+								log=excerpt
+							),
+						)
+			except Exception as error:
+				if stop_event.is_set():
+					return None
+
+				error_text = f"{type(error).__name__}: {error}"
+				wx.CallAfter(
+					self._append_trace,
+					_(
+						"\nExperimental Frame validation error "
+						"(attempt {attempt}): {error}\n"
+					).format(attempt=attempt, error=error_text),
+				)
+			finally:
+				shutil.rmtree(work_directory, ignore_errors=True)
+
+			if stop_event.is_set():
+				return None
+
+			wx.CallAfter(
+				self._append_trace,
+				_("\nAsking AI to correct the atomic model before retrying...\n"),
+			)
+
+			try:
+				repair_prompt = self._experimental_frame_repair_prompt(
+					prompt, active_code, error_text
+				)
+				repaired_json = self.adapter.generate_model_json(
+					repair_prompt,
+					on_token=on_token,
+					stop_event=stop_event,
+				)
+
+				if stop_event.is_set():
+					return None
+
+				if not isinstance(repaired_json, dict):
+					raise TypeError(
+						_("The AI did not return a valid model specification.")
+					)
+
+				repaired_code = self.adapter.generate_model_code(
+					repaired_json,
+					on_token=on_token,
+					stop_event=stop_event,
+				)
+
+				if stop_event.is_set():
+					return None
+
+				if not isinstance(repaired_code, str) or not repaired_code.strip():
+					raise RuntimeError(_("No corrected code was returned."))
+
+				active_code = repaired_code.strip()
+				active_model_json = repaired_json
+				wx.CallAfter(
+					self._append_trace,
+					_("\nAI returned corrected model code; retrying validation.\n"),
+				)
+			except Exception as error:
+				if stop_event.is_set():
+					return None
+
+				wx.CallAfter(
+					self._append_trace,
+					_("\nAI correction failed: {error}. Retrying validation.\n").format(
+						error=error
+					),
+				)
+
+			if stop_event.wait(0.2):
+				return None
+
+		return None
 
 	def _structure_only_enabled(self):
 		"""Return True when the user asked for the structure only."""
@@ -1313,7 +1712,14 @@ class AIPrompterDialog(wx.Dialog):
 		except RuntimeError:
 			pass
 
-	def _finish_generation(self, modified_code, model_json, error, cancelled=False):
+	def _finish_generation(
+		self,
+		modified_code,
+		model_json,
+		error,
+		cancelled=False,
+		experimental_frame_metadata=None,
+	):
 		self._generation_active = False
 		self.send_button.SetLabel(_("Send to AI"))
 		self.send_button.Enable(bool(self.prompt_input.GetValue().strip()))
@@ -1324,6 +1730,10 @@ class AIPrompterDialog(wx.Dialog):
 		self.clear_attachments_button.Enable(bool(self.attachments))
 		if self.structure_only_check is not None:
 			self.structure_only_check.Enable(True)
+		if self.experimental_frame_check is not None:
+			self.experimental_frame_check.Enable(True)
+		self.experimental_frame_metadata = None
+		self.experimental_frame_components = None
 
 		if cancelled:
 			self.trace_text.AppendText(_("\nGeneration stopped. Partial output was not applied.\n"))
@@ -1341,6 +1751,11 @@ class AIPrompterDialog(wx.Dialog):
 				self.model_json = model_json
 				if hasattr(self, "download_json_button"):
 					self.download_json_button.Enable(True)
+			if experimental_frame_metadata is not None:
+				self.experimental_frame_metadata = experimental_frame_metadata
+				self.experimental_frame_components = dict(
+					experimental_frame_metadata.get("ef_components") or {}
+				)
 			if self.model_kind == "coupled":
 				self._refresh_structure_preview()
 				self._record_coupled_turn(modified_code)
