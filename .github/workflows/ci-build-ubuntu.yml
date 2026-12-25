@@ -116,6 +116,7 @@ jobs:
 
           FILES=(
             test_checkergui.py
+            test_connectioncurve.py
             test_connectdialog.py
             test_detachedframe.py
             test_diagramconstantsdialog.py

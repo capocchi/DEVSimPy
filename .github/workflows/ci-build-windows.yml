@@ -1,6 +1,6 @@
 ### Test Installing DEVSimPy on Windows (latest), using venv
 
-### To use from DEVSimPy local repo: 
+### To use from DEVSimPy local repo:
 ###   1. lauch Docker
 ###   2. open a powershell terminal
 ###   3. if act is not installed, execute: winget install nektos.act
@@ -10,18 +10,18 @@
 name: Windows build
 
 on:
-    push:
-      branches:
-        - master
+  push:
+    branches:
+      - master
 
 jobs:
   build-windows:
-    runs-on: windows-latest  # Windows-only runner
+    runs-on: windows-latest # Windows-only runner
     strategy:
       max-parallel: 4
       fail-fast: true # Stop all jobs if one fails
       matrix:
-        python-version: ['3.11','3.12','3.13','3.14']
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v3
@@ -33,25 +33,26 @@ jobs:
           python -m venv devsimpy_env
           devsimpy_env\Scripts\Activate.ps1
           python -m pip install --upgrade pip
-      
+
       - name: Install DEVSimPy with pip
-        run: | 
+        run: |
           python -m pip install -e .
-      
+
       - name: Test DEVSimPy
         run: |
           devsimpy --nogui examples/model0/model0.dsp 10
-          
+
         ### Test of diag and sub frame
       - name: Test DEVSimPy Frame and Dialog
         run: |
 
           python -m pip install --only-binary=wxPython "wxPython>=4.2.2" PyPubSub psutil
-          
+
           cd tests
 
           $FILES = @(
           "test_checkergui.py",
+          "test_connectioncurve.py",
           "test_connectdialog.py",
           "test_detachedframe.py",
           "test_diagramconstantsdialog.py",
