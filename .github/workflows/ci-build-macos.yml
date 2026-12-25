@@ -41,6 +41,11 @@ jobs:
 
       - name: Install dependencies with pip
         run: |
+          ### networkx 3.7 requires Python >= 3.12; use 3.6.1 on Python 3.11.
+          NETWORKX_PACKAGE="networkx==3.7"
+          if [ "${{ matrix.python-version }}" = "3.11" ]; then
+            NETWORKX_PACKAGE="networkx==3.6.1"
+          fi
           python -m pip install --no-cache-dir --prefer-binary --only-binary=:all: \
             psutil==7.2.2 \
             pyYAML==6.0.5 \
@@ -48,7 +53,7 @@ jobs:
             ruamel.yaml==0.19.1 \
             requests==2.34.2 \
             pydantic==2.14.4 \
-            networkx==3.7 \
+            "$NETWORKX_PACKAGE" \
             confluent_kafka==2.16.2 \
             matplotlib==3.11.2
 
