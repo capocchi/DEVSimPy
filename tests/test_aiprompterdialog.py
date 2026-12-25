@@ -31,12 +31,91 @@ class DummyAdapter:
     def generate_model_code(self, model_json=None, on_token=None, stop_event=None):
         return "# generated model code"
 
+VALID_ATOMIC_SOURCE = '''# -*- coding: utf-8 -*-
+from DomainInterface import DomainBehavior
+from DomainInterface.Object import Message
+
+
+class SimpleCounter(DomainBehavior):
+\tdef __init__(self):
+\t\tDomainBehavior.__init__(self)
+\t\tself.count = 0
+\t\tself.initPhase("IDLE", 0.5)
+
+\tdef extTransition(self, *args):
+\t\tfor port in self.IPorts:
+\t\t\tmsg = self.peek(port, *args)
+\t\t\tif msg:
+\t\t\t\tself.count += 1
+\t\tself.holdIn("ACTIVE", 0.5)
+\t\treturn self.getState()
+
+\tdef intTransition(self):
+\t\tself.holdIn("ACTIVE", 0.5)
+\t\treturn self.getState()
+
+\tdef outputFnc(self):
+\t\tif len(self.OPorts) > 0:
+\t\t\tself.poke(self.OPorts[0], Message(self.count, self.timeNext))
+\t\treturn {}
+
+\tdef timeAdvance(self):
+\t\treturn self.getSigma()
+
+\tdef finish(self, msg):
+\t\tpass
+'''
+
+class ExperimentalFrameAdapter(DummyAdapter):
+    """Adapter that produces valid Experimental Frame and repair code."""
+
+    def __init__(self, repaired_code=VALID_ATOMIC_SOURCE):
+        super().__init__()
+        self.repaired_code = repaired_code
+        self.repair_calls = 0
+        self.stop_event_to_set = None
+
+    def generate_model_json(self, prompt, on_token=None, stop_event=None):
+        self.received_prompt = prompt
+        if self.stop_event_to_set is not None:
+            self.stop_event_to_set.set()
+        if "failed validation" in prompt:
+            self.repair_calls += 1
+        return {
+            "specifications": {
+                "model_name": "SimpleCounter",
+                "input_port": 1,
+                "output_port": 1,
+            }
+        }
+
+    def generate_model_code(self, model_json=None, on_token=None, stop_event=None):
+        import AtomicModelValidator as validator
+
+        specifications = (model_json or {}).get("specifications") or {}
+        name = specifications.get("model_name", "")
+        components = validator.deterministic_experimental_frame_components()
+        if name in components:
+            return components[name]
+        return self.repaired_code
+
 # Code de démonstration
 demo_code = ""
 
 # Run the test
 app = TestApp(0)
 frame = AIPrompterDialog(None, 'Test', demo_code, DummyAdapter())
+
+# Experimental Frame option is available for the next atomic model
+assert frame.experimental_frame_check is not None
+assert frame.experimental_frame_check.GetLabel() == (
+    "Create and validate an Experimental Frame"
+)
+assert not frame.experimental_frame_check.GetValue()
+assert not frame._experimental_frame_enabled()
+frame.experimental_frame_check.SetValue(True)
+assert frame._experimental_frame_enabled()
+frame.experimental_frame_check.SetValue(False)
 
 # File attachment UI
 assert hasattr(frame, "attach_button")
@@ -118,6 +197,10 @@ coupled_frame = AIPrompterDialog(
     archive_path=coupled_archive,
     session=coupled_session,
 )
+
+# The coupled dialog does not expose the atomic Experimental Frame option
+assert coupled_frame.experimental_frame_check is None
+assert not coupled_frame._experimental_frame_enabled()
 
 # The conversation and the last structure are restored
 assert len(coupled_frame.coupled_messages) == 2
@@ -231,5 +314,110 @@ assert len(loaded_session["messages"]) == 2
 
 coupled_frame.Destroy()
 shutil.rmtree(coupled_dir, ignore_errors=True)
+
+# ----------------------------------------------------------------------
+# Experimental Frame option: validation, repair retries and stopping
+# ----------------------------------------------------------------------
+import hashlib
+import threading
+import AtomicModelValidator as validator
+
+frame.experimental_frame_check.SetValue(True)
+original_duration = validator.DEFAULT_DURATION
+
+try:
+    validator.DEFAULT_DURATION = 1.0
+
+    # A valid model validated with an AI-generated Experimental Frame
+    adapter = ExperimentalFrameAdapter()
+    frame.adapter = adapter
+    model_json = {
+        "specifications": {
+            "model_name": "SimpleCounter",
+            "input_port": 1,
+            "output_port": 1,
+        }
+    }
+    validated = frame._validate_experimental_frame(
+        "build a counter",
+        VALID_ATOMIC_SOURCE,
+        model_json,
+        lambda token: None,
+        threading.Event(),
+    )
+    assert validated is not None
+    validated_code, validated_json, metadata = validated
+    assert validated_code == VALID_ATOMIC_SOURCE.strip()
+    assert validated_json == model_json
+    assert validator.experimental_frame_components_valid(
+        metadata["ef_components"]
+    )
+    assert metadata["source_sha256"] == hashlib.sha256(
+        validated_code.encode("utf-8")
+    ).hexdigest()
+    assert metadata["model_class"] == "SimpleCounter"
+    assert metadata["model_label"] == "SimpleCounter"
+    assert metadata["used_ai"] is True
+
+    # _finish_generation keeps the metadata with its code and clears it on Stop
+    frame._finish_generation(
+        validated_code,
+        validated_json,
+        None,
+        False,
+        metadata,
+    )
+    assert frame.experimental_frame_metadata == metadata
+    assert frame.experimental_frame_components == metadata["ef_components"]
+    frame._finish_generation(None, None, None, True)
+    assert frame.experimental_frame_metadata is None
+    assert frame.experimental_frame_components is None
+
+    # A failing validation asks the AI to correct the model and retries
+    retry_adapter = ExperimentalFrameAdapter()
+    frame.adapter = retry_adapter
+    repaired = frame._validate_experimental_frame(
+        "build a counter",
+        "class Broken(DomainBehavior)\n\tpass\n",
+        model_json,
+        lambda token: None,
+        threading.Event(),
+    )
+    assert repaired is not None
+    assert retry_adapter.repair_calls >= 1
+    assert repaired[0] == VALID_ATOMIC_SOURCE.strip()
+
+    # Stop aborts validation before any simulation
+    stop_event = threading.Event()
+    stop_event.set()
+    stopped = frame._validate_experimental_frame(
+        "build a counter",
+        VALID_ATOMIC_SOURCE,
+        model_json,
+        lambda token: None,
+        stop_event,
+    )
+    assert stopped is None
+
+    # Stop also aborts during Experimental Frame generation
+    stop_during = threading.Event()
+    stop_adapter = ExperimentalFrameAdapter()
+    stop_adapter.stop_event_to_set = stop_during
+    frame.adapter = stop_adapter
+    assert (
+        frame._validate_experimental_frame(
+            "build a counter",
+            VALID_ATOMIC_SOURCE,
+            model_json,
+            lambda token: None,
+            stop_during,
+        )
+        is None
+    )
+finally:
+    validator.DEFAULT_DURATION = original_duration
+    frame.experimental_frame_check.SetValue(False)
+    frame.experimental_frame_metadata = None
+    frame.experimental_frame_components = None
 
 app.RunTest(frame)

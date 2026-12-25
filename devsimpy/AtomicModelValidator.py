@@ -19,6 +19,7 @@ import contextlib
 import hashlib
 import io
 import json
+import math
 import os
 import pickle
 import shutil
@@ -191,13 +192,12 @@ def model_source_digest(python_path):
 	return hashlib.sha256(model_python_source(python_path)).hexdigest()
 
 
-def model_class_name(python_path, fallback="AtomicModel"):
-	"""Return the name of the DEVSimPy class declared by the model source."""
+def model_class_from_source(source, fallback="AtomicModel"):
+	"""Return the DomainBehavior class name declared in ``source``."""
 	import ast
 
 	try:
-		source = model_python_source(python_path).decode("utf-8", errors="replace")
-		tree = ast.parse(source)
+		tree = ast.parse(str(source or ""))
 	except Exception:
 		return fallback
 
@@ -212,6 +212,16 @@ def model_class_name(python_path, fallback="AtomicModel"):
 				return node.name
 
 	return fallback
+
+
+def model_class_name(python_path, fallback="AtomicModel"):
+	"""Return the name of the DEVSimPy class declared by the model source."""
+	try:
+		source = model_python_source(python_path).decode("utf-8", errors="replace")
+	except Exception:
+		return fallback
+
+	return model_class_from_source(source, fallback=fallback)
 
 
 def read_experimental_frame_metadata(archive_path, python_path=None):
@@ -330,6 +340,38 @@ def cached_experimental_frame(model_info):
 		archive,
 		python_path=(model_info or {}).get("python_path"),
 	)
+
+
+def build_experimental_frame_metadata(
+	model_info,
+	ef_components,
+	used_ai=False,
+	duration=DEFAULT_DURATION,
+	source_sha256=None,
+):
+	"""Return the metadata payload stored in an ``.amd`` Experimental Frame."""
+	info = model_info if isinstance(model_info, dict) else {}
+
+	if not info.get("class_name") and info.get("python_path"):
+		try:
+			info = dict(info)
+			info["class_name"] = model_class_name(
+				info.get("python_path"), fallback=info.get("label") or ""
+			)
+		except Exception:  # noqa: S110
+			pass
+
+	return {
+		"version": EF_METADATA_VERSION,
+		"source_sha256": str(source_sha256 or ""),
+		"model_label": info.get("label", ""),
+		"model_class": info.get("class_name", ""),
+		"inputs": int(info.get("inputs", 0) or 0),
+		"outputs": int(info.get("outputs", 0) or 0),
+		"ef_components": dict(ef_components or {}),
+		"used_ai": bool(used_ai),
+		"duration": float(duration or DEFAULT_DURATION),
+	}
 
 
 ##
@@ -538,6 +580,8 @@ def create_ai_adapter():
 def generate_experimental_frame_components(
 	adapter=None,
 	coupled_name="AtomicModelExperimentalFrame",
+	on_token=None,
+	stop_event=None,
 ):
 	"""Generate the EF component code with ``adapter`` when possible.
 
@@ -554,6 +598,9 @@ def generate_experimental_frame_components(
 		components = {}
 
 		for name in EF_COMPONENT_NAMES:
+			if stop_event is not None and stop_event.is_set():
+				return deterministic_experimental_frame_components(), False
+
 			inputs, outputs = EF_PORT_COUNTS[name]
 			submodel = {
 				"label": name,
@@ -566,6 +613,8 @@ def generate_experimental_frame_components(
 				submodel,
 				coupled_name,
 				adapter,
+				on_token=on_token,
+				stop_event=stop_event,
 			)
 
 		if not experimental_frame_components_valid(components):
@@ -728,7 +777,654 @@ def _safe_identifier(value):
 ##
 
 
-def _simulate_diagram(dsp_path, duration, timeout, log_lines):
+MAX_TRACE_EVENTS = 2000
+MAX_TRACE_TEXT_LENGTH = 120000
+MAX_TRACE_ITEMS = 200
+MAX_TRACE_DEPTH = 3
+MAX_TRACE_STRING = 500
+
+_TRACE_INTERNAL_ATTRIBUTES = {
+	"IPorts",
+	"OPorts",
+	"myInput",
+	"myOutput",
+	"myID",
+	"name",
+	"parent",
+	"elapsed",
+	"state",
+	"timeLast",
+	"timeNext",
+	"myTimeAdvance",
+	"componentSet",
+	"immChildren",
+	"blockModel",
+	"blkModel",
+	"bloclModel",
+}
+
+
+def _trace_json_number(value):
+	"""Return a JSON-safe number (or ``None``) for a trace value."""
+	try:
+		number = float(value)
+	except (TypeError, ValueError):
+		return None
+
+	if not math.isfinite(number):
+		return str(number)
+
+	return number
+
+
+def _serialize_trace_value(value, depth=0):
+	"""Convert a simulation value into a bounded JSON-serializable value."""
+	if value is None or isinstance(value, bool):
+		return value
+
+	if isinstance(value, int):
+		return value
+
+	if isinstance(value, float):
+		return value if math.isfinite(value) else str(value)
+
+	if isinstance(value, str):
+		return value if len(value) <= MAX_TRACE_STRING else value[:MAX_TRACE_STRING] + "..."
+
+	if depth >= MAX_TRACE_DEPTH:
+		text = repr(value) if not isinstance(value, type) else f"<class {value.__name__}>"
+		return text if len(text) <= MAX_TRACE_STRING else text[:MAX_TRACE_STRING] + "..."
+
+	if isinstance(value, dict):
+		result = {}
+		for index, (key, item) in enumerate(value.items()):
+			if index >= MAX_TRACE_ITEMS:
+				result["..."] = f"{len(value) - MAX_TRACE_ITEMS} more item(s)"
+				break
+			result[str(key)] = _serialize_trace_value(item, depth + 1)
+		return result
+
+	if isinstance(value, (list, tuple, set, frozenset)):
+		try:
+			items = list(value)
+		except Exception:
+			return f"<{type(value).__name__}>"
+		result = [
+			_serialize_trace_value(item, depth + 1)
+			for item in items[:MAX_TRACE_ITEMS]
+		]
+		if len(items) > MAX_TRACE_ITEMS:
+			result.append(f"... {len(items) - MAX_TRACE_ITEMS} more item(s)")
+		return result
+
+	try:
+		text = repr(value)
+	except Exception:
+		text = f"<{type(value).__name__}>"
+
+	return text if len(text) <= MAX_TRACE_STRING else text[:MAX_TRACE_STRING] + "..."
+
+
+def _format_trace_value(value):
+	"""Render a JSON-safe trace value for the readable trace text."""
+	if value is None:
+		return "None"
+	if isinstance(value, str):
+		return repr(value)
+	return str(value)
+
+
+def _trace_message_record(port, msg):
+	"""Return a JSON-safe description of a port message."""
+	port_index = None
+	port_name = ""
+
+	try:
+		port_index = int(getattr(port, "myID", -1))
+		if port_index < 0:
+			port_index = None
+	except (TypeError, ValueError):
+		port_index = None
+
+	try:
+		port_name = str(getattr(port, "name", "") or "")
+	except Exception:
+		port_name = ""
+
+	if not port_name:
+		port_name = f"IN{port_index}" if port_index is not None else str(port)
+
+	value = None
+	message_time = None
+
+	if isinstance(msg, tuple) and len(msg) >= 2:
+		value, message_time = msg[0], msg[1]
+	else:
+		value = getattr(msg, "value", msg)
+		message_time = getattr(msg, "time", None)
+
+	return {
+		"port": port_name,
+		"port_index": port_index,
+		"value": _serialize_trace_value(value),
+		"time": _trace_json_number(message_time),
+	}
+
+
+def _trace_ports(port_values):
+	"""Return a list of JSON-safe port message records."""
+	records = []
+
+	try:
+		items = list((port_values or {}).items())
+	except Exception:
+		return records
+
+	for port, msg in items[:MAX_TRACE_ITEMS]:
+		records.append(_trace_message_record(port, msg))
+
+	return records
+
+
+def _trace_model_role(label, class_name=""):
+	"""Return the Experimental Frame role of a model label."""
+	text = str(label or "").strip()
+	if text in EF_COMPONENT_NAMES:
+		return text
+
+	if not text:
+		text = str(class_name or "").strip()
+		if text in EF_COMPONENT_NAMES:
+			return text
+
+	return "System"
+
+
+def _trace_model_details(model, role):
+	"""Capture the role-specific state used by the trace explanation."""
+	details = {}
+
+	if role == "Transducer":
+		for attribute in ("measurements", "last"):
+			if hasattr(model, attribute):
+				details[attribute] = _serialize_trace_value(
+					getattr(model, attribute, None)
+				)
+	elif role == "Acceptor":
+		for attribute in ("received", "last"):
+			if hasattr(model, attribute):
+				details[attribute] = _serialize_trace_value(
+					getattr(model, attribute, None)
+				)
+	elif role == "Generator":
+		for attribute in ("emitted", "events", "last"):
+			if hasattr(model, attribute):
+				details[attribute] = _serialize_trace_value(
+					getattr(model, attribute, None)
+				)
+	else:
+		attributes = {}
+		try:
+			items = list(vars(model).items())
+		except Exception:
+			items = []
+
+		for name, value in items:
+			if name in _TRACE_INTERNAL_ATTRIBUTES or name.startswith("_"):
+				continue
+			if callable(value) or isinstance(value, type(sys)):
+				continue
+			attributes[str(name)] = _serialize_trace_value(value)
+			if len(attributes) >= 12:
+				break
+
+		if attributes:
+			details["attributes"] = attributes
+
+	return details
+
+
+class _TraceRecorder:
+	"""Collect the atomic-model transitions of a headless EF simulation."""
+
+	def __init__(self, max_events=MAX_TRACE_EVENTS):
+		self.max_events = max(1, int(max_events))
+		self.events = []
+		self.truncated = 0
+		self.models = []
+		self._model_refs = []
+
+	def _model_label(self, model):
+		try:
+			block = model.getBlockModel()
+			label = str(getattr(block, "label", "") or "")
+			if label:
+				return label
+		except Exception:  # noqa: S110
+			pass
+
+		try:
+			return str(getattr(model, "name", "") or type(model).__name__)
+		except Exception:
+			return type(model).__name__
+
+	@staticmethod
+	def _children(model):
+		children = getattr(model, "componentSet", None)
+		if children is not None:
+			return list(children)
+		getter = getattr(model, "getComponentSet", None)
+		if callable(getter):
+			try:
+				return list(getter())
+			except Exception:
+				return []
+		return []
+
+	def _atomic_models(self, model):
+		children = self._children(model)
+		if not children:
+			return [model]
+		atomics = []
+		for child in children:
+			atomics.extend(self._atomic_models(child))
+		return atomics
+
+	def _append_event(self, event):
+		if len(self.events) >= self.max_events:
+			self.truncated += 1
+			return
+		event["index"] = len(self.events) + 1
+		self.events.append(event)
+
+	def attach(self, master):
+		"""Wrap the transitions of every atomic model below ``master``."""
+		try:
+			from DEVSKernel.PyDEVS.simulator import _resolve_transition_name
+		except Exception:
+			_resolve_transition_name = None
+
+		for model in self._atomic_models(master):
+			label = self._model_label(model)
+			class_name = type(model).__name__
+			role = _trace_model_role(label, class_name)
+			entry = {
+				"label": label,
+				"role": role,
+				"class_name": class_name,
+				"model_id": str(getattr(model, "myID", "") or ""),
+				"internal_transitions": 0,
+				"external_transitions": 0,
+			}
+			self.models.append(entry)
+			self._model_refs.append((entry, model))
+
+			try:
+				if _resolve_transition_name is not None:
+					ext_name = _resolve_transition_name(type(model), "external")
+					int_name = _resolve_transition_name(type(model), "internal")
+				else:
+					ext_name, int_name = "extTransition", "intTransition"
+			except Exception:
+				ext_name, int_name = "extTransition", "intTransition"
+
+			try:
+				original_ext = getattr(model, ext_name)
+				original_int = getattr(model, int_name)
+			except Exception:  # noqa: S112
+				continue
+
+			def make_external(original, current, current_entry):
+				def traced_external(*args, **kwargs):
+					time_value = None
+					try:
+						time_value = float(
+							getattr(current, "timeLast", 0.0) or 0.0
+						) + float(getattr(current, "elapsed", 0.0) or 0.0)
+					except Exception:
+						time_value = None
+
+					inputs = _trace_ports(getattr(current, "myInput", {}))
+					result = original(*args, **kwargs)
+					current_entry["external_transitions"] += 1
+					self._append_event(
+						{
+							"kind": "ext",
+							"model": current_entry["label"],
+							"model_id": current_entry["model_id"],
+							"class_name": current_entry["class_name"],
+							"role": current_entry["role"],
+							"time": _trace_json_number(time_value),
+							"inputs": inputs,
+							"outputs": [],
+							"state": _serialize_trace_value(
+								getattr(current, "state", None)
+							),
+							"details": _trace_model_details(current, current_entry["role"]),
+						}
+					)
+					return result
+
+				return traced_external
+
+			def make_internal(original, current, current_entry):
+				def traced_internal(*args, **kwargs):
+					time_value = None
+					try:
+						time_value = float(
+							getattr(current, "timeLast", 0.0) or 0.0
+						) + float(getattr(current, "elapsed", 0.0) or 0.0)
+					except Exception:
+						time_value = None
+
+					outputs = _trace_ports(getattr(current, "myOutput", {}))
+					result = original(*args, **kwargs)
+					current_entry["internal_transitions"] += 1
+					self._append_event(
+						{
+							"kind": "int",
+							"model": current_entry["label"],
+							"model_id": current_entry["model_id"],
+							"class_name": current_entry["class_name"],
+							"role": current_entry["role"],
+							"time": _trace_json_number(time_value),
+							"inputs": [],
+							"outputs": outputs,
+							"state": _serialize_trace_value(
+								getattr(current, "state", None)
+							),
+							"details": _trace_model_details(current, current_entry["role"]),
+						}
+					)
+					return result
+
+				return traced_internal
+
+			try:
+				setattr(model, ext_name, make_external(original_ext, model, entry))
+				setattr(model, int_name, make_internal(original_int, model, entry))
+			except Exception:  # noqa: S112
+				### Instance instrumentation is unavailable: keep simulating.
+				continue
+
+	def _message_list(self, events, role, key):
+		records = []
+		for event in events:
+			if event.get("role") != role:
+				continue
+			for message in event.get(key) or []:
+				records.append(
+					{
+						"time": event.get("time"),
+						"model": event.get("model"),
+						"port": message.get("port"),
+						"port_index": message.get("port_index"),
+						"value": message.get("value"),
+						"message_time": message.get("time"),
+					}
+				)
+		return records
+
+	def build(self):
+		"""Return the JSON-safe trace payload and its readable text."""
+		events = [dict(event) for event in self.events]
+		models = []
+
+		for item, model in self._model_refs:
+			item = dict(item)
+			role = str(item.get("role") or "")
+			try:
+				item["final_state"] = _serialize_trace_value(
+					getattr(model, "state", None)
+				)
+				item["final_details"] = _trace_model_details(model, role)
+			except Exception:
+				item.setdefault("final_state", None)
+				item.setdefault("final_details", {})
+			models.append(item)
+
+		summary = {
+			"event_count": len(events) + self.truncated,
+			"truncated": self.truncated,
+			"internal_transitions": sum(
+				1 for event in events if event.get("kind") == "int"
+			),
+			"external_transitions": sum(
+				1 for event in events if event.get("kind") == "ext"
+			),
+			"generator_outputs": self._message_list(events, "Generator", "outputs"),
+			"system_inputs": self._message_list(events, "System", "inputs"),
+			"system_outputs": self._message_list(events, "System", "outputs"),
+			"acceptor_inputs": self._message_list(events, "Acceptor", "inputs"),
+			"acceptor_outputs": self._message_list(events, "Acceptor", "outputs"),
+			"transducer_inputs": self._message_list(events, "Transducer", "inputs"),
+			"transducer_outputs": self._message_list(events, "Transducer", "outputs"),
+		}
+
+		return {
+			"events": events,
+			"models": models,
+			"summary": summary,
+		}
+
+
+def _format_trace_timestamp(value):
+	if value is None:
+		return "t=?"
+	try:
+		return f"t={float(value):.6f}"
+	except (TypeError, ValueError):
+		return f"t={value}"
+
+
+def _trace_role_description(role, label):
+	if role == "Generator":
+		return "Experimental Frame Generator: produces the events/stimuli applied to the system"
+	if role == "Acceptor":
+		return "Experimental Frame Acceptor: receives and collects the outputs of the system"
+	if role == "Transducer":
+		return "Experimental Frame Transducer: analyzes the stimuli and the collected outputs"
+	if role == "System":
+		return f"System under study ({label}): receives the stimuli and produces the outputs"
+	return f"{role or 'Model'} ({label})"
+
+
+def format_simulation_trace(trace):
+	"""Return the readable text of a :class:`_TraceRecorder` payload."""
+	if not isinstance(trace, dict):
+		return ""
+
+	events = trace.get("events") or []
+	models = trace.get("models") or []
+	summary = trace.get("summary") or {}
+	lines = ["=== Experimental Frame simulation trace ==="]
+
+	if event_count := summary.get("event_count"):
+		lines.append(f"Transitions recorded: {event_count}")
+	if summary.get("truncated"):
+		lines.append(
+			f"Trace truncated: {summary.get('truncated')} later transition(s) omitted."
+		)
+
+	if models:
+		lines.append("")
+		lines.append("Atomic models in the Experimental Frame:")
+		for model in models:
+			lines.append(
+				"  - {label} [{role}] ({class_name} ({model_id})): {description}".format(
+					label=model.get("label", ""),
+					role=model.get("role", ""),
+					class_name=model.get("class_name", ""),
+					model_id=model.get("model_id", ""),
+					description=_trace_role_description(
+						model.get("role", ""), model.get("label", "")
+					),
+				)
+			)
+
+	lines.append("")
+	lines.append("--- Transitions and messages ---")
+
+	for event in events:
+		kind = str(event.get("kind") or "")
+		title = "INTERNAL TRANSITION" if kind == "int" else "EXTERNAL TRANSITION"
+		role = str(event.get("role") or "")
+		lines.append("")
+		lines.append(
+			"[{time}] {title}: {label} ({model_id}) [{role}]".format(
+				time=_format_trace_timestamp(event.get("time")),
+				title=title,
+				label=event.get("model", ""),
+				model_id=event.get("model_id", ""),
+				role=role,
+			)
+		)
+		lines.append(
+			f"    New state: {_format_trace_value(event.get('state'))}"
+		)
+
+		for message in event.get("inputs") or []:
+			port = message.get("port", "")
+			port_index = message.get("port_index")
+			value = _format_trace_value(message.get("value"))
+			message_time = message.get("time")
+			lines.append(
+				f"    Input port {port}: value={value} (message time={message_time})"
+			)
+
+			if role == "System":
+				lines.append(
+					"      System under study receives a Generator stimulus."
+				)
+			elif role == "Acceptor":
+				lines.append(
+					"      Acceptor collects a system output for the frame."
+				)
+			elif role == "Transducer":
+				if port_index == 0:
+					lines.append(
+						"      Transducer analyzes a stimulus generated by the Generator (IN0)."
+					)
+				elif port_index == 1:
+					lines.append(
+						"      Transducer analyzes an output collected by the Acceptor (IN1)."
+					)
+				else:
+					lines.append(
+						"      Transducer analyzes an input of the Experimental Frame."
+					)
+
+		for message in event.get("outputs") or []:
+			port = message.get("port", "")
+			value = _format_trace_value(message.get("value"))
+			message_time = message.get("time")
+			lines.append(
+				f"    Output port {port}: value={value} (message time={message_time})"
+			)
+
+			if role == "Generator":
+				lines.append(
+					"      Generator event emitted to the system and the Transducer."
+				)
+			elif role == "System":
+				lines.append(
+					"      Output produced by the system under study."
+				)
+			elif role == "Acceptor":
+				lines.append(
+					"      Acceptor forwards the collected output to the Transducer."
+				)
+			elif role == "Transducer":
+				lines.append(
+					"      Transducer result emitted to its output port."
+				)
+
+		details = event.get("details") or {}
+		if role == "Transducer":
+			if "measurements" in details:
+				lines.append(
+					"    Transducer measurements (what it analyzes): "
+					+ _format_trace_value(details.get("measurements"))
+				)
+			if "last" in details:
+				lines.append(
+					"    Transducer last analyzed message: "
+					+ _format_trace_value(details.get("last"))
+				)
+		elif role == "Acceptor" and details:
+			if "received" in details:
+				lines.append(
+					"    Acceptor collected outputs: "
+					+ _format_trace_value(details.get("received"))
+				)
+		elif role == "System" and details.get("attributes"):
+			lines.append(
+				"    System state attributes: "
+				+ _format_trace_value(details.get("attributes"))
+			)
+
+	lines.append("")
+	lines.append("--- Experimental Frame analysis summary ---")
+	lines.append(
+		"Events generated by Generator: "
+		+ _format_trace_value(summary.get("generator_outputs") or [])
+	)
+	lines.append(
+		"Stimuli applied to the system under study: "
+		+ _format_trace_value(summary.get("system_inputs") or [])
+	)
+	lines.append(
+		"Outputs produced by the system under study: "
+		+ _format_trace_value(summary.get("system_outputs") or [])
+	)
+	lines.append(
+		"Outputs collected by Acceptor: "
+		+ _format_trace_value(summary.get("acceptor_inputs") or [])
+	)
+	lines.append(
+		"Outputs forwarded by Acceptor: "
+		+ _format_trace_value(summary.get("acceptor_outputs") or [])
+	)
+	lines.append(
+		"Messages analyzed by Transducer: "
+		+ _format_trace_value(summary.get("transducer_inputs") or [])
+	)
+	lines.append(
+		"Transducer outputs: "
+		+ _format_trace_value(summary.get("transducer_outputs") or [])
+	)
+
+	if models:
+		transducer = next(
+			(model for model in models if model.get("role") == "Transducer"),
+			None,
+		)
+		if transducer and transducer.get("final_details"):
+			lines.append(
+				"Transducer final measurements: "
+				+ _format_trace_value(
+					transducer.get("final_details", {}).get("measurements")
+				)
+			)
+
+	text = "\n".join(lines).rstrip() + "\n"
+
+	if len(text) > MAX_TRACE_TEXT_LENGTH:
+		text = (
+			text[:MAX_TRACE_TEXT_LENGTH]
+			+ f"\n... trace truncated ({len(text) - MAX_TRACE_TEXT_LENGTH} characters omitted).\n"
+		)
+
+	return text
+
+
+def _simulate_diagram(
+	dsp_path,
+	duration,
+	timeout,
+	log_lines,
+	trace_recorder=None,
+):
 	"""Load ``dsp_path`` and simulate its DEVS instance for ``duration``."""
 	from Container import Diagram
 	from SimulationNoGUI import runSimulation
@@ -751,6 +1447,9 @@ def _simulate_diagram(dsp_path, duration, timeout, log_lines):
 
 	if isinstance(master, str):
 		raise TypeError(master)
+
+	if trace_recorder is not None:
+		trace_recorder.attach(master)
 
 	simulation = runSimulation(master, duration)
 	thread = simulation.Run()
@@ -795,6 +1494,7 @@ def _compose_result(
 	structure=None,
 	duration=DEFAULT_DURATION,
 	archive="",
+	trace=None,
 ):
 	"""Return the JSON-serializable result of one atomic model check."""
 	label = str(model_info.get("label") or "") if isinstance(model_info, dict) else ""
@@ -809,6 +1509,9 @@ def _compose_result(
 			+ f"\n... log truncated ({len(log_text) - MAX_LOG_LENGTH} characters omitted)."
 		)
 
+	trace_payload = trace if isinstance(trace, dict) else {}
+	trace_text = format_simulation_trace(trace_payload) if trace_payload else ""
+
 	return {
 		"label": label,
 		"python_path": python_path,
@@ -820,6 +1523,8 @@ def _compose_result(
 		"cache": str(cache),
 		"used_ai": bool(used_ai),
 		"structure": structure,
+		"trace": trace_payload,
+		"trace_text": trace_text,
 		"duration": duration,
 		"archive": archive,
 		"elapsed": 0.0,
@@ -849,6 +1554,8 @@ def _worker_check(job):
 	structure = None
 	cache_status = "off"
 	used_ai = False
+	trace_recorder = None
+	trace_payload = {}
 
 	try:
 		_configure_headless(job.get("kernel"), job.get("strategy"))
@@ -960,11 +1667,18 @@ def _worker_check(job):
 			log_lines.append("Simulation started.")
 			log_lines.append("")
 
+			trace_recorder = _TraceRecorder()
 			with (
 				contextlib.redirect_stdout(captured),
 				contextlib.redirect_stderr(captured),
 			):
-				_simulate_diagram(dsp_path, duration, timeout, log_lines)
+				_simulate_diagram(
+					dsp_path,
+					duration,
+					timeout,
+					log_lines,
+					trace_recorder=trace_recorder,
+				)
 
 			success = True
 			status = "ok"
@@ -984,19 +1698,23 @@ def _worker_check(job):
 
 			shutil.rmtree(temporary_directory, ignore_errors=True)
 
+		if trace_recorder is not None:
+			try:
+				candidate_trace = trace_recorder.build()
+				if candidate_trace.get("events") or candidate_trace.get("models"):
+					trace_payload = candidate_trace
+			except Exception:
+				trace_payload = {}
+
 		if success and store_ef and archive:
-			payload = {
-				"version": EF_METADATA_VERSION,
-				"source_sha256": digest,
-				"model_label": model_info.get("label", ""),
-				"model_class": model_info.get("class_name", ""),
-				"inputs": int(model_info.get("inputs", 0) or 0),
-				"outputs": int(model_info.get("outputs", 0) or 0),
-				"ef_components": ef_components,
-				"used_ai": used_ai,
-				"duration": duration,
-				"created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-			}
+			payload = build_experimental_frame_metadata(
+				model_info,
+				ef_components,
+				used_ai=used_ai,
+				duration=duration,
+				source_sha256=digest,
+			)
+			payload["created_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
 
 			if write_experimental_frame_metadata(archive, payload):
 				log_lines.append(f"Experimental Frame stored in {archive}.")
@@ -1018,6 +1736,7 @@ def _worker_check(job):
 			structure=structure,
 			duration=duration,
 			archive=archive,
+			trace=trace_payload,
 		)
 	except Exception as error:
 		error_message = f"{type(error).__name__}: {error}"
@@ -1037,6 +1756,7 @@ def _worker_check(job):
 			structure=None,
 			duration=duration,
 			archive=archive,
+			trace=trace_payload,
 		)
 
 	result["elapsed"] = round(time.time() - started, 3)
@@ -1068,6 +1788,8 @@ def _worker_main():
 			"cache": "off",
 			"used_ai": False,
 			"structure": None,
+			"trace": {},
+			"trace_text": "",
 			"duration": DEFAULT_DURATION,
 			"archive": "",
 			"elapsed": 0.0,
@@ -1089,6 +1811,8 @@ def _worker_main():
 				"cache": "off",
 				"used_ai": False,
 				"structure": None,
+				"trace": {},
+				"trace_text": "",
 				"duration": float(job.get("duration", DEFAULT_DURATION) or DEFAULT_DURATION),
 				"archive": "",
 				"elapsed": 0.0,
@@ -1104,15 +1828,44 @@ def _worker_main():
 	return 0 if result.get("success") else 1
 
 
-def _run_worker_process(job, timeout):
+def _cancelled_result(model_info, job=None):
+	"""Return the result dictionary of a stopped validation worker."""
+	job = job if isinstance(job, dict) else {}
+	message = "The check was stopped by the user."
+	return {
+		"label": str((model_info or {}).get("label") or ""),
+		"python_path": str((model_info or {}).get("python_path") or ""),
+		"success": False,
+		"status": "cancelled",
+		"error": message,
+		"log": message,
+		"warnings": [],
+		"cache": "off",
+		"used_ai": False,
+		"structure": None,
+		"trace": {},
+		"trace_text": "",
+		"duration": float(job.get("duration", DEFAULT_DURATION) or DEFAULT_DURATION),
+		"archive": model_archive_path(model_info),
+		"elapsed": 0.0,
+	}
+
+
+def _run_worker_process(job, timeout, stop_event=None):
 	"""Run one job in a separate Python process and return its result."""
 	work_directory = tempfile.mkdtemp(prefix="devsimpy_ef_job_")
 	job_path = os.path.join(work_directory, "job.pkl")
 	result_path = os.path.join(work_directory, "result.json")
+	stdout_path = os.path.join(work_directory, "worker.stdout")
+	stderr_path = os.path.join(work_directory, "worker.stderr")
 	model_info = dict(job.get("model") or {})
 	label = str(model_info.get("label") or "")
+	process = None
 
 	try:
+		if stop_event is not None and stop_event.is_set():
+			return _cancelled_result(model_info, job)
+
 		try:
 			with open(job_path, "wb") as stream:
 				pickle.dump(job, stream, protocol=pickle.HIGHEST_PROTOCOL)
@@ -1139,38 +1892,65 @@ def _run_worker_process(job, timeout):
 			sys.executable,
 			os.path.abspath(__file__),
 		]
+		deadline = time.time() + max(1.0, float(timeout))
+		timed_out = False
+		cancelled = False
 
-		try:
-			completed = subprocess.run(
+		with (
+			open(stdout_path, "w", encoding="utf-8", errors="replace") as stdout_stream,
+			open(stderr_path, "w", encoding="utf-8", errors="replace") as stderr_stream,
+		):
+			process = subprocess.Popen(
 				command,
 				cwd=work_directory,
 				env=environment,
-				capture_output=True,
+				stdout=stdout_stream,
+				stderr=stderr_stream,
 				text=True,
-				timeout=max(1.0, float(timeout)),
-				check=False,
 			)
-			process_output = (completed.stdout or "") + (completed.stderr or "")
-		except subprocess.TimeoutExpired as error:
-			output = ""
 
-			for value in (error.stdout, error.stderr):
-				if isinstance(value, bytes):
-					value = value.decode("utf-8", errors="replace")
-				if value:
-					output += value
+			while process.poll() is None:
+				if stop_event is not None and stop_event.is_set():
+					cancelled = True
+					break
+				if time.time() > deadline:
+					timed_out = True
+					break
+				time.sleep(0.05)
 
+			if cancelled or timed_out:
+				process.terminate()
+				try:
+					process.wait(timeout=2.0)
+				except subprocess.TimeoutExpired:
+					process.kill()
+					process.wait()
+
+		process_output = ""
+		for output_path in (stdout_path, stderr_path):
+			try:
+				with open(output_path, "r", encoding="utf-8", errors="replace") as stream:
+					process_output += stream.read()
+			except OSError:
+				pass
+
+		if cancelled:
+			return _cancelled_result(model_info, job)
+
+		if timed_out:
 			return {
 				"label": label,
 				"python_path": str(model_info.get("python_path") or ""),
 				"success": False,
 				"status": "timeout",
 				"error": f"The check exceeded the {timeout:.0f}s timeout.",
-				"log": output,
+				"log": process_output,
 				"warnings": [],
 				"cache": "off",
 				"used_ai": False,
 				"structure": None,
+				"trace": {},
+				"trace_text": "",
 				"duration": float(job.get("duration", DEFAULT_DURATION) or DEFAULT_DURATION),
 				"archive": model_archive_path(model_info),
 				"elapsed": float(timeout),
@@ -1194,17 +1974,25 @@ def _run_worker_process(job, timeout):
 			"python_path": str(model_info.get("python_path") or ""),
 			"success": False,
 			"status": "failed",
-			"error": f"The validation worker failed (exit code {completed.returncode}).",
+			"error": f"The validation worker failed (exit code {process.returncode}).",
 			"log": process_output,
 			"warnings": [],
 			"cache": "off",
 			"used_ai": False,
 			"structure": None,
+			"trace": {},
+			"trace_text": "",
 			"duration": float(job.get("duration", DEFAULT_DURATION) or DEFAULT_DURATION),
 			"archive": model_archive_path(model_info),
 			"elapsed": 0.0,
 		}
 	finally:
+		if process is not None and process.poll() is None:
+			try:
+				process.kill()
+				process.wait(timeout=2.0)
+			except Exception:  # noqa: S110
+				pass
 		shutil.rmtree(work_directory, ignore_errors=True)
 
 
@@ -1223,6 +2011,9 @@ def run_deep_checks(
 	strategy=None,
 	progress=None,
 	use_ai=True,
+	stop_event=None,
+	ef_components=None,
+	used_ai=False,
 ):
 	"""Check several atomic models in parallel worker processes.
 
@@ -1239,6 +2030,11 @@ def run_deep_checks(
 			``label`` and ``message``.
 		use_ai (bool): Try to generate the Experimental Frame with the
 			selected AI provider when available.
+		stop_event (threading.Event, optional): When set, running workers are
+			stopped and the remaining checks are cancelled.
+		ef_components (dict, optional): Already generated Experimental Frame
+			component code to validate with.
+		used_ai (bool): Whether ``ef_components`` was generated with AI.
 
 	Returns:
 		list: One result dictionary per input model, in input order.
@@ -1249,10 +2045,20 @@ def run_deep_checks(
 		return []
 
 	notify = progress if callable(progress) else (lambda **_kwargs: None)
-	ef_components = None
-	used_ai = False
+	selected_components = None
+	selected_used_ai = False
 
-	if use_ai:
+	if isinstance(ef_components, dict) and experimental_frame_components_valid(
+		ef_components
+	):
+		selected_components = dict(ef_components)
+		selected_used_ai = bool(used_ai)
+	elif use_ai:
+		if stop_event is not None and stop_event.is_set():
+			return [
+				_cancelled_result(info, {"duration": duration}) for info in models
+			]
+
 		needs_ai = False
 
 		for model_info in models:
@@ -1269,10 +2075,17 @@ def run_deep_checks(
 			adapter = create_ai_adapter()
 
 			if adapter is not None:
-				ef_components, used_ai = generate_experimental_frame_components(adapter)
+				selected_components, selected_used_ai = (
+					generate_experimental_frame_components(
+						adapter, stop_event=stop_event
+					)
+				)
 			else:
-				ef_components = deterministic_experimental_frame_components()
-				used_ai = False
+				selected_components = deterministic_experimental_frame_components()
+				selected_used_ai = False
+
+	if stop_event is not None and stop_event.is_set():
+		return [_cancelled_result(info, {"duration": duration}) for info in models]
 
 	if max_workers is None or int(max_workers) <= 0:
 		max_workers = min(DEFAULT_MAX_WORKERS, os.cpu_count() or 1)
@@ -1284,8 +2097,8 @@ def run_deep_checks(
 		jobs.append(
 			{
 				"model": model_info,
-				"ef_components": ef_components,
-				"used_ai": used_ai,
+				"ef_components": selected_components,
+				"used_ai": selected_used_ai,
 				"duration": float(duration or DEFAULT_DURATION),
 				"timeout": float(timeout or DEFAULT_TIMEOUT),
 				"store_ef": bool(store_ef),
@@ -1304,7 +2117,12 @@ def run_deep_checks(
 
 	with ThreadPoolExecutor(max_workers=worker_count) as executor:
 		future_to_index = {
-			executor.submit(_run_worker_process, job, job["timeout"]): index
+			executor.submit(
+				_run_worker_process,
+				job,
+				job["timeout"],
+				stop_event,
+			): index
 			for index, job in enumerate(jobs)
 		}
 
@@ -1326,23 +2144,36 @@ def run_deep_checks(
 					"cache": "off",
 					"used_ai": False,
 					"structure": None,
+					"trace": {},
+					"trace_text": "",
 					"duration": float(duration or DEFAULT_DURATION),
 					"archive": model_archive_path(models[index]),
 					"elapsed": 0.0,
 				}
 
 			results[index] = result
-			notify(
-				label=label,
-				message=(
-					_Translate("Deep check OK: {label}").format(label=label)
-					if result.get("success")
-					else _Translate("Deep check failed: {label} - {error}").format(
-						label=label,
-						error=result.get("error") or result.get("status") or "",
-					)
-				),
-			)
+
+			if result.get("status") == "cancelled":
+				notify(
+					label=label,
+					message=_Translate("Deep check stopped: {label}").format(
+						label=label
+					),
+				)
+			else:
+				notify(
+					label=label,
+					message=(
+						_Translate("Deep check OK: {label}").format(label=label)
+						if result.get("success")
+						else _Translate(
+							"Deep check failed: {label} - {error}"
+						).format(
+							label=label,
+							error=result.get("error") or result.get("status") or "",
+						)
+					),
+				)
 
 	return [result for result in results if result is not None]
 

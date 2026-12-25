@@ -81,6 +81,126 @@ def _check_coupled_ai_support(wizard):
 	assert wizard.ses_generated is False
 
 
+def _check_atomic_experimental_frame_archive(wizard):
+	"""The wizard stores a validated Experimental Frame in the generated .amd."""
+	import hashlib
+	import shutil
+	import tempfile
+	import wx
+	import AtomicModelValidator as validator
+
+	work = tempfile.mkdtemp(prefix="wizard_ef_")
+	archive = os.path.join(work, "RenamedModel.amd")
+	source = '''# -*- coding: utf-8 -*-
+from DomainInterface import DomainBehavior
+
+
+class GeneratedModel(DomainBehavior):
+\tdef __init__(self):
+\t\tDomainBehavior.__init__(self)
+\t\tself.initPhase("IDLE", 1.0)
+
+\tdef extTransition(self, *args):
+\t\treturn self.getState()
+
+\tdef intTransition(self):
+\t\treturn self.getState()
+
+\tdef outputFnc(self):
+\t\treturn {}
+
+\tdef timeAdvance(self):
+\t\treturn self.getSigma()
+
+\tdef finish(self, msg):
+\t\tpass
+'''
+	components = validator.deterministic_experimental_frame_components()
+	metadata = {
+		"version": validator.EF_METADATA_VERSION,
+		"source_sha256": "stale-digest",
+		"model_label": "GeneratedModel",
+		"model_class": "GeneratedModel",
+		"inputs": 1,
+		"outputs": 1,
+		"ef_components": components,
+		"used_ai": False,
+		"duration": 1.0,
+	}
+
+	grid_sizer = (
+		wizard.pages[1]
+		.sizer.GetItem(2)
+		.GetSizer()
+		.GetItem(0)
+		.GetSizer()
+		.GetItem(0)
+		.GetSizer()
+	)
+	file_sizer = grid_sizer.GetItem(9).GetSizer()
+	if isinstance(file_sizer, wx.BoxSizer):
+		filebrowse_python = file_sizer.GetItem(0).GetWindow()
+	else:
+		filebrowse_python = grid_sizer.GetItem(9).GetWindow()
+	filebrowse_plugin = grid_sizer.GetItem(11).GetWindow()
+	filebrowse_model = wizard.pages[3].sizer.GetItem(2).GetWindow()
+	label_control = grid_sizer.GetItem(1).GetWindow()
+
+	saved_label = label_control.GetValue()
+	saved_model_path = filebrowse_model.GetValue()
+	saved_python_path = filebrowse_python.GetValue()
+	saved_plugin_path = filebrowse_plugin.GetValue()
+	saved_has_plugin_path = hasattr(wizard, "plugin_path")
+	saved_plugin_path_attr = getattr(wizard, "plugin_path", "")
+	saved_attributes = (
+		wizard.type,
+		wizard.label,
+		wizard.model_path,
+		wizard.python_path,
+		saved_plugin_path_attr,
+		wizard.generated_code,
+		wizard.generated_experimental_frame_metadata,
+	)
+
+	try:
+		wizard.type = "Atomic"
+		wizard.generated_code = source
+		wizard.generated_experimental_frame_metadata = metadata
+		label_control.SetValue("GeneratedModel")
+		filebrowse_model.SetValue(archive, 0)
+		filebrowse_python.SetValue("", 0)
+		filebrowse_plugin.SetValue("", 0)
+
+		assert wizard.on_finished(None) is True
+
+		expected_source = source.replace("GeneratedModel", "RenamedModel")
+		stored = validator.read_experimental_frame_metadata(archive)
+		assert stored is not None
+		assert stored["source_sha256"] == hashlib.sha256(
+			expected_source.encode("utf-8")
+		).hexdigest()
+		assert stored["model_class"] == "RenamedModel"
+		assert stored["model_label"] == "GeneratedModel"
+		assert stored["ef_components"] == components
+	finally:
+		label_control.SetValue(saved_label)
+		filebrowse_model.SetValue(saved_model_path, 0)
+		filebrowse_python.SetValue(saved_python_path, 0)
+		filebrowse_plugin.SetValue(saved_plugin_path, 0)
+		(
+			wizard.type,
+			wizard.label,
+			wizard.model_path,
+			wizard.python_path,
+			wizard.plugin_path,
+			wizard.generated_code,
+			wizard.generated_experimental_frame_metadata,
+		) = saved_attributes
+		if not saved_has_plugin_path:
+			del wizard.plugin_path
+		shutil.rmtree(work, ignore_errors=True)
+
+
 def _check_ses_generator_resolution():
 	"""Only an enabled plug-in exposing the assistant is used."""
 	original = sys.modules.get("ses_generator")
@@ -110,5 +230,6 @@ def _check_ses_generator_resolution():
 
 _check_ses_generator_resolution()
 _check_coupled_ai_support(frame)
+_check_atomic_experimental_frame_archive(frame)
 
 app.RunTest(frame)
