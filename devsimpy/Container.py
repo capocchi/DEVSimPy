@@ -5599,7 +5599,7 @@ class iPort(Port):
 
 	def setDEVSModel(self, devs):
 		"""Set the DEVS model."""
-		return None
+		return
 
 	def __repr__(self):
 		s = Port.__repr__(self)
@@ -5629,7 +5629,7 @@ class oPort(Port):
 
 	def setDEVSModel(self, devs):
 		"""Set the DEVS model."""
-		return None
+		return
 
 	def __repr__(self):
 		s = Port.__repr__(self)
