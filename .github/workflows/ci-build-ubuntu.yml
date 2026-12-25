@@ -144,14 +144,21 @@ jobs:
           for file in "${FILES[@]}"; do
             echo "::group::$file"
             status=0
-            timeout --kill-after=10 180 python "$file" --autoclose || status=$?
-            # wxGTK occasionally segfaults at startup (exit code 139/134).
-            # Retry once on a fatal signal, but never hide a normal failure.
-            if [ "$status" -ge 128 ]; then
-              echo "::warning::$file crashed (exit code $status), retrying once"
+            attempt=1
+            max_attempts=3
+            while true; do
               status=0
               timeout --kill-after=10 180 python "$file" --autoclose || status=$?
-            fi
+              # wxGTK occasionally segfaults at startup (exit code 139/134).
+              # Retry a few times on a fatal signal, but never hide a normal failure.
+              if [ "$status" -ge 128 ] && [ "$attempt" -lt "$max_attempts" ]; then
+                echo "::warning::$file crashed (exit code $status), retry $attempt/$((max_attempts - 1))"
+                attempt=$((attempt + 1))
+                sleep 1
+                continue
+              fi
+              break
+            done
             if [ "$status" -ne 0 ]; then
               echo "::error::$file failed with exit code $status"
               failed=1
