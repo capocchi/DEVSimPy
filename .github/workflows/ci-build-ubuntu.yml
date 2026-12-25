@@ -125,6 +125,7 @@ jobs:
             test_htmlwindow.py
             test_importlibrary.py
             test_labelgui.py
+            test_librarytree.py
             test_preferencesgui.py
             test_prioritygui.py
             test_simulationgui.py

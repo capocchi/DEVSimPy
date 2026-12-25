@@ -44,6 +44,10 @@ from ZipManager import Zip, getPythonModelFileName
 from ReloadModule import recompile
 from ImportLibrary import DeleteBox, ImportLibrary
 from Complexity import GetMacCabeMetric
+from ExperimentalFramePreviewGUI import (
+	ExperimentalFramePreviewFrame,
+	experimental_frame_component_names as _experimental_frame_component_names,
+)
 
 from pubsub import pub
 
@@ -71,6 +75,113 @@ def Rename(filename, new_label):
 
 	### if cls (.py, .cmd or .amd) and Rename is ok, we updateAll lib
 	return cls and cls.Rename(filename, new_label)
+
+
+### -----------------------------------------------------------------------
+### Library Experimental Frame helpers
+### -----------------------------------------------------------------------
+def read_library_experimental_frame(archive_path):
+	"""Return the valid Experimental Frame metadata stored in an `.amd` archive."""
+	path = str(archive_path or "")
+
+	if not path.lower().endswith(".amd") or not zipfile.is_zipfile(path):
+		return None
+
+	try:
+		import AtomicModelValidator as validator
+
+		metadata = validator.read_experimental_frame_metadata(path)
+
+		if not metadata or not validator.experimental_frame_components_valid(
+			metadata.get("ef_components")
+		):
+			return None
+
+		return metadata
+	except Exception:
+		return None
+
+
+def experimental_frame_model_info(archive_path, metadata):
+	"""Return the model description used to rebuild a library Experimental Frame."""
+	metadata = metadata if isinstance(metadata, dict) else {}
+	archive = str(archive_path or "")
+	label = (
+		os.path.splitext(os.path.basename(archive))[0].strip()
+		or str(metadata.get("model_label") or "").strip()
+	)
+
+	try:
+		entry = getPythonModelFileName(archive) or f"{label}.py"
+	except Exception:
+		entry = f"{label}.py"
+
+	model_info = {
+		"label": label,
+		"python_path": os.path.join(archive, entry),
+		"archive": archive,
+		"inputs": int(metadata.get("inputs", 0) or 0),
+		"outputs": int(metadata.get("outputs", 0) or 0),
+		"args": {},
+	}
+	model_class = str(metadata.get("model_class") or "").strip()
+
+	if model_class:
+		model_info["class_name"] = model_class
+
+	return model_info
+
+
+def build_library_experimental_frame(archive_path, metadata=None):
+	"""Return the structure of the Experimental Frame stored in an `.amd` archive."""
+	metadata = metadata if isinstance(metadata, dict) else read_library_experimental_frame(
+		archive_path
+	)
+
+	if not metadata:
+		return None
+
+	try:
+		import AtomicModelValidator as validator
+
+		model_info = experimental_frame_model_info(archive_path, metadata)
+
+		return validator.build_experimental_frame_structure(
+			model_info, metadata.get("ef_components")
+		)
+	except Exception:
+		return None
+
+
+def experimental_frame_hover_text(metadata):
+	"""Return a concise Experimental Frame description for model tooltips."""
+	if not isinstance(metadata, dict):
+		return ""
+
+	origin = _("AI-generated") if metadata.get("used_ai") else _("deterministic")
+	text = _("Experimental Frame: stored (%s)") % origin
+	duration = metadata.get("duration")
+
+	if duration is not None:
+		try:
+			text += _(" - duration %s s") % f"{float(duration):g}"
+		except (TypeError, ValueError):
+			pass
+
+	components = metadata.get("ef_components")
+
+	if isinstance(components, dict) and components:
+		names = [
+			name for name in _experimental_frame_component_names() if name in components
+		]
+		names.extend(
+			str(name) for name in components if str(name) not in names and name
+		)
+
+		if names:
+			text += "\n" + _("EF components: %s") % ", ".join(names)
+
+	return text
 
 
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
@@ -109,6 +220,12 @@ class LibraryTree(wx.TreeCtrl):
 		### store metrics data
 		self.MetricDico = {}
 
+		### Experimental Frame metadata cache and preview window
+		self._ef_metadata_cache = {}
+		self._ef_icon_indices = {}
+		self.experimental_frame_preview = None
+		self._pending_left_click = None
+
 		isz = (16, 16)
 		il = wx.ImageList(isz[0], isz[1])
 
@@ -131,7 +248,9 @@ class LibraryTree(wx.TreeCtrl):
 		self.Bind(wx.EVT_RIGHT_DOWN, self.OnRightClick)
 		self.Bind(wx.EVT_TREE_ITEM_MIDDLE_CLICK, self.OnMiddleClick)
 		self.Bind(wx.EVT_LEFT_DOWN, self.OnLeftClick)
+		self.Bind(wx.EVT_LEFT_UP, self.OnLeftUp)
 		self.Bind(wx.EVT_MOTION, self.OnMotion)
+		self.Bind(wx.EVT_TREE_BEGIN_DRAG, self.OnBeginDrag)
 
 		self.InsertItemBefore = self.InsertItem
 		self.SetPyData = self.SetItemData
@@ -189,61 +308,217 @@ class LibraryTree(wx.TreeCtrl):
 		wx.CallAfter(self.SortChildren, self.root)
 
 	###
-	def OnMotion(self, evt):
-		"""Motion engine over item."""
-		item, flags = self.HitTest(evt.GetPosition())
+	def OnBeginDrag(self, evt):
+		"""Cancel the pending left-click when a drag starts."""
+		self._pending_left_click = None
+		evt.Skip()
 
-		if (flags & wx.TREE_HITTEST_ONITEMLABEL) and not evt.LeftIsDown():
-			path = self.GetItemData(item)
+	def _set_library_status(self, message):
+		"""Display ``message`` on the application status bar when available."""
+		mainW = getTopLevelWindow()
 
-			if os.path.isdir(path):
-				model_list = self.GetModelList(path)
-				domain_list = self.GetDomainList(path)
+		if mainW is None:
+			return
 
-				tip = "".join([_(" Path: "), path, "\n"])
+		statusbar = getattr(mainW, "statusbar", None)
 
-				if model_list:
-					tip += "".join([_("\n Models:\n  -"), "\n  -".join(model_list)])
-				else:
-					tip += "\n"
+		if statusbar is None:
+			return
 
-				if len(domain_list) > 0:
-					tip += _("\n\nSub-Domains:")
-					if len(domain_list) == 1:
-						tip += " " + domain_list[0]
-					else:
-						tip += "\n  -".join(domain_list)
+		try:
+			printOnStatusBar(statusbar, {0: str(message or ""), 1: ""})
+		except Exception:  # noqa: S110
+			pass
 
-			### is last item
+	def GetExperimentalFrameMetadata(self, path):
+		"""Return valid Experimental Frame metadata cached for an `.amd` archive."""
+		path = str(path or "")
+
+		if not path.lower().endswith(".amd") or not os.path.isfile(path):
+			return None
+
+		try:
+			stat = os.stat(path)
+		except OSError:
+			return None
+
+		cached = self._ef_metadata_cache.get(path)
+
+		if cached and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
+			return cached[2]
+
+		metadata = read_library_experimental_frame(path)
+		self._ef_metadata_cache[path] = (stat.st_mtime_ns, stat.st_size, metadata)
+		return metadata
+
+	def _experimental_frame_icon(self, base_index):
+		"""Return an image list index with an Experimental Frame badge."""
+		try:
+			base_index = int(base_index)
+		except (TypeError, ValueError):
+			return base_index
+
+		if base_index in self._ef_icon_indices:
+			return self._ef_icon_indices[base_index]
+
+		try:
+			base = self.il.GetBitmap(base_index)
+			width, height = base.GetWidth(), base.GetHeight()
+			bitmap = wx.Bitmap(width, height, 32)
+			dc = wx.MemoryDC(bitmap)
+
+			try:
+				dc.SetBackground(wx.Brush(wx.Colour(0, 0, 0, 0)))
+				dc.Clear()
+				dc.DrawBitmap(base, 0, 0, True)
+				diameter = max(6, min(width, height) // 2)
+				center_x = width - diameter // 2 - 1
+				center_y = height - diameter // 2 - 1
+				dc.SetPen(wx.Pen(wx.WHITE, 1))
+				dc.SetBrush(wx.Brush(wx.Colour(0, 120, 215)))
+				dc.DrawCircle(center_x, center_y, diameter // 2)
+				dc.SetPen(wx.Pen(wx.WHITE, 1))
+				dc.DrawLine(center_x - 2, center_y, center_x - 1, center_y + 1)
+				dc.DrawLine(center_x - 1, center_y + 1, center_x + 2, center_y - 2)
+			finally:
+				dc.SelectObject(wx.NullBitmap)
+
+			index = self.il.Add(bitmap)
+			self._ef_icon_indices[base_index] = index
+			return index
+		except Exception:
+			return base_index
+
+	def BuildItemToolTip(self, item, path):
+		"""Return the tooltip displayed for a library tree item."""
+		path = str(path or "")
+
+		if os.path.isdir(path):
+			model_list = self.GetModelList(path)
+			domain_list = self.GetDomainList(path)
+			tip = "".join([_(" Path: "), path, "\n"])
+
+			if model_list:
+				tip += "".join([_("\n Models:\n  -"), "\n  -".join(model_list)])
 			else:
-				module = BlockFactory.GetModule(path)
-				info = Container.CheckClass(path)
+				tip += "\n"
 
-				if isinstance(module, tuple) or isinstance(module, Exception):  # noqa: SIM101
-					doc = str(module)
-				elif isinstance(info, tuple):
-					doc = str(info)
+			if len(domain_list) > 0:
+				tip += _("\n\nSub-Domains:")
+
+				if len(domain_list) == 1:
+					tip += " " + domain_list[0]
 				else:
-					doc = inspect.getdoc(module)
+					tip += "\n  -".join(domain_list)
+		else:
+			module = BlockFactory.GetModule(path)
+			info = Container.CheckClass(path)
 
-				tip = doc if doc is not None else _("No documentation for selected model.")
+			if isinstance(module, (tuple, Exception)):
+				doc = str(module)
+			elif isinstance(info, tuple):
+				doc = str(info)
+			else:
+				doc = inspect.getdoc(module)
 
-			### add maccabe metric info
-			if item in self.MetricDico:
-				mcc = self.MetricDico[item]["mcc"]
-				size = self.MetricDico[item]["size"]
-				tip = "".join(
+			tip = doc if doc is not None else _("No documentation for selected model.")
+			representation = self.BuildModelRepresentation(item, path)
+
+			if representation:
+				tip = f"{tip}\n\n{representation}" if tip else representation
+
+		### add maccabe metric info
+		if item in self.MetricDico:
+			mcc = self.MetricDico[item]["mcc"]
+			size = self.MetricDico[item]["size"]
+			tip = "".join(
+				[
+					tip,
+					"\n\n",
+					_("MacCabe metric: %d") % mcc,
+					"\n\n",
+					_("Size (bytes): %d") % size,
+				]
+			)
+
+		return tip
+
+	def BuildModelRepresentation(self, item, path):
+		"""Return the model type and Experimental Frame information for a tooltip."""
+		path = str(path or "")
+
+		if not path or os.path.isdir(path):
+			return ""
+
+		label = (
+			self.GetItemText(item)
+			if item is not None and getattr(item, "IsOk", lambda: False)()
+			else os.path.splitext(os.path.basename(path))[0]
+		)
+		lower = path.lower()
+
+		if lower.endswith(".amd"):
+			metadata = self.GetExperimentalFrameMetadata(path)
+
+			if metadata:
+				model_label = str(label or metadata.get("model_label") or "").strip()
+				model_class = str(metadata.get("model_class") or "").strip()
+				title = model_label
+
+				if model_class and model_class != model_label:
+					title += f" ({model_class})"
+
+				return "\n".join(
 					[
-						tip,
-						"\n\n",
-						_("MacCabe metric: %d") % mcc,
-						"\n\n",
-						_("Size (bytes): %d") % size,
+						_("Atomic model: %s") % title,
+						experimental_frame_hover_text(metadata),
+						_("Left-click to view the Experimental Frame."),
 					]
 				)
 
-			self.SetToolTip(tip)
+			return "\n".join(
+				[
+					_("Atomic model: %s") % label,
+					_("Experimental Frame: not stored in the .amd archive."),
+				]
+			)
 
+		if lower.endswith(".cmd"):
+			return "\n".join(
+				[
+					_("Coupled model: %s") % label,
+					_("Experimental Frame: not applicable to coupled models."),
+				]
+			)
+
+		if lower.endswith((".py", ".pyc")):
+			return "\n".join(
+				[
+					_("Python model: %s") % label,
+					_("Experimental Frame: no .amd archive."),
+				]
+			)
+
+		return ""
+
+	def OnMotion(self, evt):
+		"""Motion engine over item."""
+		pos = evt.GetPosition()
+
+		if evt.LeftIsDown() and self._pending_left_click is not None:
+			start = self._pending_left_click[1]
+
+			if abs(pos.x - start.x) > 4 or abs(pos.y - start.y) > 4:
+				self._pending_left_click = None
+
+		item, flags = self.HitTest(pos)
+		item_flags = getattr(wx, "TREE_HITTEST_ONITEMLABEL", 0) | getattr(
+			wx, "TREE_HITTEST_ONITEMICON", 0
+		)
+
+		if item.IsOk() and (flags & item_flags) and not evt.LeftIsDown():
+			path = self.GetItemData(item)
+			self.SetToolTip(self.BuildItemToolTip(item, path))
 		else:
 			self.SetToolTip(None)
 
@@ -253,12 +528,139 @@ class LibraryTree(wx.TreeCtrl):
 	###
 	def OnLeftClick(self, evt):
 		"""Left click has been invoked."""
+		pos = evt.GetPosition()
+		item, flags = self.HitTest(pos)
+		item_flags = getattr(wx, "TREE_HITTEST_ONITEMLABEL", 0) | getattr(
+			wx, "TREE_HITTEST_ONITEMICON", 0
+		)
+
+		if item.IsOk() and (flags & item_flags):
+			self._pending_left_click = (item, wx.Point(pos.x, pos.y))
+		else:
+			self._pending_left_click = None
 
 		self.UnselectAll()
 		mainW = getTopLevelWindow()
-		printOnStatusBar(mainW.statusbar, {0: "", 1: ""})
+
+		try:
+			printOnStatusBar(mainW.statusbar, {0: "", 1: ""})
+		except Exception:  # noqa: S110
+			pass
+
 		# self.SetFocus()
 		evt.Skip()
+
+	def OnLeftUp(self, evt):
+		"""Complete a left click and show a stored Experimental Frame."""
+		pending = self._pending_left_click
+		self._pending_left_click = None
+
+		if pending is not None:
+			item, start = pending
+			pos = evt.GetPosition()
+
+			if abs(pos.x - start.x) <= 4 and abs(pos.y - start.y) <= 4:
+				current_item, flags = self.HitTest(pos)
+				item_flags = getattr(wx, "TREE_HITTEST_ONITEMLABEL", 0) | getattr(
+					wx, "TREE_HITTEST_ONITEMICON", 0
+				)
+
+				if (
+					current_item.IsOk()
+					and current_item == item
+					and (flags & item_flags)
+				):
+					path = self.GetItemData(item)
+
+					if not os.path.isdir(path):
+						self.HandleExperimentalFrameClick(item, path)
+
+		evt.Skip()
+
+	def HandleExperimentalFrameClick(self, item, path):
+		"""Show the Experimental Frame stored in a left-clicked `.amd` model."""
+		path = str(path or "")
+
+		if not path or os.path.isdir(path) or not path.lower().endswith(".amd"):
+			return None
+
+		metadata = self.GetExperimentalFrameMetadata(path)
+
+		if metadata is None:
+			self.CloseExperimentalFramePreview()
+			self._set_library_status(
+				_("No Experimental Frame stored in %s.") % os.path.basename(path)
+			)
+			return None
+
+		frame = self.ShowExperimentalFrame(path)
+
+		if frame is not None:
+			self._set_library_status(
+				_("Experimental Frame preview for '%s'.")
+				% os.path.splitext(os.path.basename(path))[0]
+			)
+
+		return frame
+
+	def ShowExperimentalFrame(self, path):
+		"""Display the Experimental Frame stored in the `.amd` archive at ``path``."""
+		path = str(path or "")
+		metadata = self.GetExperimentalFrameMetadata(path)
+
+		if metadata is None:
+			return None
+
+		structure = build_library_experimental_frame(path, metadata)
+
+		if structure is None:
+			self._set_library_status(
+				_("Unable to build the Experimental Frame for %s.")
+				% os.path.basename(path)
+			)
+			return None
+
+		label = (
+			os.path.splitext(os.path.basename(path))[0].strip()
+			or str(metadata.get("model_label") or "").strip()
+		)
+		frame = self.experimental_frame_preview
+
+		try:
+			if frame is not None and frame.IsBeingDeleted():
+				frame = None
+		except Exception:
+			frame = None
+
+		if frame is None:
+			frame = ExperimentalFramePreviewFrame(
+				self,
+				label,
+				structure,
+				metadata,
+				path,
+			)
+			self.experimental_frame_preview = frame
+		else:
+			frame.UpdateExperimentalFrame(label, structure, metadata, path)
+
+		frame.Show()
+		frame.Raise()
+		return frame
+
+	def CloseExperimentalFramePreview(self):
+		"""Close the Experimental Frame preview window if it is open."""
+		frame = self.experimental_frame_preview
+		self.experimental_frame_preview = None
+
+		if frame is None:
+			return
+
+		try:
+			if not frame.IsBeingDeleted():
+				frame.Destroy()
+		except Exception:  # noqa: S110
+			pass
 
 	###
 	def OnMiddleClick(self, evt):
@@ -689,6 +1091,14 @@ class LibraryTree(wx.TreeCtrl):
 					img = self.atomicidx
 					### mcc compuation only for atomic model
 					mcc = GetMacCabeMetric(path)
+
+			### highlight atomic models that store a valid Experimental Frame
+			if (
+				not come_from_net
+				and item.lower().endswith(".amd")
+				and self.GetExperimentalFrameMetadata(path)
+			):
+				img = self._experimental_frame_icon(img)
 
 			### insert into the tree
 			id = self.InsertItemBefore(p if p else parent, 0, os.path.splitext(item)[0], img, img)
