@@ -34,7 +34,7 @@ import Container
 from DiagramLayout import compute_autolayout
 import Menu
 import PrintOut
-from Utilities import getTopLevelWindow, load_and_resize_image, FixedList
+from Utilities import CreateToolBarTool, FixedList, getTopLevelWindow
 
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
 #
@@ -112,135 +112,152 @@ class DetachedFrame(wx.Frame, PrintOut.Printable):
 			sys.stdout.write(_("Alone mode for DetachedFrame: Connector buttons are not binded\n"))
 			self.toggle_list = [wx.NewIdRef() for i in range(7)]
 
-		self.tools = [
-			toolbar.AddTool(
-				Menu.ID_SAVE,
-				"",
-				load_and_resize_image("save.png"),
-				wx.NullBitmap,
-				shortHelp=_("Save File"),
-				longHelp=_("Save the current diagram"),
-				clientData=self.canvas,
-			),
-			toolbar.AddTool(
-				Menu.ID_SAVEAS,
-				"",
-				load_and_resize_image("save_as.png"),
-				wx.NullBitmap,
-				shortHelp=_("Save File As"),
-				longHelp=_("Save the diagram with an another name"),
-				clientData=self.canvas,
-			),
-			toolbar.AddTool(
-				wx.ID_UNDO,
-				"",
-				load_and_resize_image("undo.png"),
-				wx.NullBitmap,
-				shortHelp=_("Undo"),
-				longHelp=_("Click to go back, hold to see history"),
-				clientData=self.canvas,
-			),
-			toolbar.AddTool(
-				wx.ID_REDO,
-				"",
-				load_and_resize_image("redo.png"),
-				wx.NullBitmap,
-				shortHelp=_("Redo"),
-				longHelp=_("Click to go forward, hold to see history"),
-				clientData=self.canvas,
-			),
-			toolbar.AddTool(
-				Menu.ID_AUTOLAYOUT_DIAGRAM,
-				"",
-				load_and_resize_image("autolayout.png"),
-				wx.NullBitmap,
-				shortHelp=_("Autolayout"),
-				clientData=self.canvas,
-			),
-			toolbar.AddTool(
-				Menu.ID_ZOOMIN_DIAGRAM,
-				"",
-				load_and_resize_image("zoom+.png"),
-				wx.NullBitmap,
-				shortHelp=_("Zoom +"),
-				longHelp=_("Zoom in"),
-				clientData=self.canvas,
-			),
-			toolbar.AddTool(
-				Menu.ID_ZOOMOUT_DIAGRAM,
-				"",
-				load_and_resize_image("zoom-.png"),
-				wx.NullBitmap,
-				shortHelp=_("Zoom -"),
-				longHelp=_("Zoom out"),
-				clientData=self.canvas,
-			),
-			toolbar.AddTool(
-				Menu.ID_UNZOOM_DIAGRAM,
-				"",
-				load_and_resize_image("no_zoom.png"),
-				wx.NullBitmap,
-				shortHelp=_("AnnuleZoom"),
-				longHelp=_("Initial view"),
-				clientData=self.canvas,
-			),
-			toolbar.AddTool(
-				Menu.ID_PRIORITY_DIAGRAM,
-				"",
-				load_and_resize_image("priority.png"),
-				shortHelp=_("Priority"),
-			),
-			toolbar.AddTool(
-				Menu.ID_CHECK_DIAGRAM,
-				"",
-				load_and_resize_image("check_master.png"),
-				shortHelp=_("Check"),
-			),
-			toolbar.AddTool(
-				Menu.ID_SIM_DIAGRAM,
-				"",
-				load_and_resize_image("simulation.png"),
-				shortHelp=_("Simulation"),
-			),
-			toolbar.AddTool(
-				self.toggle_list[0],
-				"",
-				load_and_resize_image("direct_connector.png"),
-				shortHelp=_("Direct"),
-				kind=wx.ITEM_CHECK,
-			),
-			toolbar.AddTool(
-				self.toggle_list[1],
-				"",
-				load_and_resize_image("square_connector.png"),
-				shortHelp=_("Square"),
-				kind=wx.ITEM_CHECK,
-			),
-			toolbar.AddTool(
-				self.toggle_list[2],
-				"",
-				load_and_resize_image("linear_connector.png"),
-				shortHelp=_("Linear"),
-				kind=wx.ITEM_CHECK,
-			),
-		]
-		toolbar.EnableTool(wx.ID_UNDO, len(self.canvas.stockUndo) > 1)
-		toolbar.EnableTool(wx.ID_REDO, len(self.canvas.stockRedo) > 0)
-		toolbar.InsertSeparator(2)
-		toolbar.InsertSeparator(6)
-		toolbar.InsertSeparator(10)
-		toolbar.InsertSeparator(14)
-		toolbar.InsertSeparator(18)
+		self.tools = []
 
-		toolbar.ToggleTool(self.toggle_list[0], 1)
+		def add_tool(
+			tool_id,
+			image_name,
+			short_help,
+			long_help,
+			kind=wx.ITEM_NORMAL,
+			client_data=None,
+		):
+			"""Create a toolbar tool with hover and status bar help."""
+			tool = CreateToolBarTool(
+				toolbar,
+				tool_id,
+				image_name,
+				short_help,
+				long_help,
+				kind=kind,
+				client_data=client_data,
+			)
+			self.tools.append(tool)
+			return tool
 
-		# =======================================================================
-		### spin control for abstraction hierarchy
+		### File operations
+		add_tool(
+			Menu.ID_SAVE,
+			"save.png",
+			_("Save File: save the current diagram"),
+			_("Save the current diagram"),
+			client_data=self.canvas,
+		)
+		add_tool(
+			Menu.ID_SAVEAS,
+			"save_as.png",
+			_("Save File As: save under a new name"),
+			_("Save the diagram under a new name"),
+			client_data=self.canvas,
+		)
+
+		toolbar.AddSeparator()
+
+		### Edit and layout operations
+		add_tool(
+			wx.ID_UNDO,
+			"undo.png",
+			_("Undo: revert the last action"),
+			_("Click to go back, hold to see history"),
+			client_data=self.canvas,
+		)
+		add_tool(
+			wx.ID_REDO,
+			"redo.png",
+			_("Redo: reapply the last undone action"),
+			_("Click to go forward, hold to see history"),
+			client_data=self.canvas,
+		)
+		add_tool(
+			Menu.ID_AUTOLAYOUT_DIAGRAM,
+			"autolayout.png",
+			_("Autolayout: arrange blocks from connections"),
+			_("Arrange diagram blocks automatically from their connections"),
+			client_data=self.canvas,
+		)
+
+		toolbar.AddSeparator()
+
+		### View operations
+		add_tool(
+			Menu.ID_ZOOMIN_DIAGRAM,
+			"zoom+.png",
+			_("Zoom +: enlarge the diagram"),
+			_("Zoom in the diagram view"),
+			client_data=self.canvas,
+		)
+		add_tool(
+			Menu.ID_ZOOMOUT_DIAGRAM,
+			"zoom-.png",
+			_("Zoom -: reduce the diagram"),
+			_("Zoom out of the diagram view"),
+			client_data=self.canvas,
+		)
+		add_tool(
+			Menu.ID_UNZOOM_DIAGRAM,
+			"no_zoom.png",
+			_("AnnuleZoom: reset zoom to normal size"),
+			_("Restore the diagram to its normal size"),
+			client_data=self.canvas,
+		)
+
+		toolbar.AddSeparator()
+
+		### DEVS tools
+		add_tool(
+			Menu.ID_PRIORITY_DIAGRAM,
+			"priority.png",
+			_("Priority: edit execution order"),
+			_("Set the execution priority of coupled models"),
+		)
+		add_tool(
+			Menu.ID_CHECK_DIAGRAM,
+			"check_master.png",
+			_("Check: validate the diagram"),
+			_("Check the current diagram for modeling errors"),
+		)
+		add_tool(
+			Menu.ID_SIM_DIAGRAM,
+			"simulation.png",
+			_("Simulation: open the simulation dialog"),
+			_("Open the simulation dialog for the current diagram"),
+		)
+
+		toolbar.AddSeparator()
+
+		### Connection types
+		add_tool(
+			self.toggle_list[0],
+			"direct_connector.png",
+			_("Direct: straight connection between ports"),
+			_("Draw straight connections between model ports"),
+			kind=wx.ITEM_CHECK,
+		)
+		add_tool(
+			self.toggle_list[1],
+			"square_connector.png",
+			_("Square: right-angle routed connection"),
+			_("Route connections with right-angle segments"),
+			kind=wx.ITEM_CHECK,
+		)
+		add_tool(
+			self.toggle_list[2],
+			"linear_connector.png",
+			_("Linear: diagonal straight connection"),
+			_("Draw diagonal straight connections between ports"),
+			kind=wx.ITEM_CHECK,
+		)
+
+		toolbar.AddSeparator()
+
+		### Abstraction hierarchy controls
 		if isinstance(diagram, Container.Diagram):
 			level_label = wx.StaticText(toolbar, -1, _("Level "))
+			level_label.SetToolTip(_("Abstraction level (0 = base diagram)"))
 			self.spin = wx.SpinCtrl(
 				toolbar, self.toggle_list[3], str(level), (55, 90), (50, -1), min=0, max=10
 			)
+			self.spin.SetToolTip(_("Select the abstraction level (0-10)"))
 
 			toolbar.AddControl(level_label)
 			toolbar.AddControl(self.spin)
@@ -248,32 +265,36 @@ class DetachedFrame(wx.Frame, PrintOut.Printable):
 			ID_UPWARD = self.toggle_list[4]
 			ID_DOWNWARD = self.toggle_list[5]
 
-			self.tools.append(
-				toolbar.AddTool(
-					ID_DOWNWARD,
-					"",
-					load_and_resize_image("downward.png"),
-					shortHelp=_("Downward rules"),
-				)
+			add_tool(
+				ID_DOWNWARD,
+				"downward.png",
+				_("Downward rules: open DAM"),
+				_("Open the Downward Abstraction Manager for the current level"),
 			)
-			self.tools.append(
-				toolbar.AddTool(
-					ID_UPWARD, "", load_and_resize_image("upward.png"), shortHelp=_("Upward rules")
-				)
+			add_tool(
+				ID_UPWARD,
+				"upward.png",
+				_("Upward rules: open UAM"),
+				_("Open the Upward Abstraction Manager for the current level"),
 			)
 
 			### update downward and upward button
 			toolbar.EnableTool(ID_DOWNWARD, level != 0)
 			toolbar.EnableTool(ID_UPWARD, level != 0)
-		# =======================================================================
+			toolbar.AddSeparator()
 
-		# Bouton d'information (NOUVEAU)
+		### Help button
 		ID_DETACHED_INFO = self.toggle_list[6]
-		self.tools.append(
-			toolbar.AddTool(
-				ID_DETACHED_INFO, "", load_and_resize_image("info.png"), shortHelp=_("Help")
-			)
+		add_tool(
+			ID_DETACHED_INFO,
+			"info.png",
+			_("Help: open the DEVSimPy help"),
+			_("Show the help for the detached diagram window"),
 		)
+
+		toolbar.EnableTool(wx.ID_UNDO, len(self.canvas.stockUndo) > 1)
+		toolbar.EnableTool(wx.ID_REDO, len(self.canvas.stockRedo) > 0)
+		toolbar.ToggleTool(self.toggle_list[0], 1)
 		toolbar.Realize()
 		self.SetToolBar(toolbar)
 

@@ -75,7 +75,8 @@ jobs:
           "test_spreadsheet.py",
           "test_xmlmodule.py",
           "test_standalonegui.py",
-          "test_theme.py"
+          "test_theme.py",
+          "test_toolbar.py"
           )
 
           foreach ($file in $FILES) {

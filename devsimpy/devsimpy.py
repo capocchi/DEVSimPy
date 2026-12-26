@@ -142,6 +142,7 @@ from Reporter import ExceptionHook
 from PreferencesGUI import PreferencesGUI
 from PluginManager import PluginManager
 from Utilities import (
+	CreateToolBarTool,
 	GetUserConfigDir,
 	install,
 	install_and_import,
@@ -200,7 +201,7 @@ def CreateNewModelButton(parent, handler):
 	button = wx.lib.buttons.GenButton(parent, wx.NewIdRef(), _("+ New Model"))
 	button.SetBackgroundColour(NEW_MODEL_GREEN)
 	button.SetForegroundColour(wx.WHITE)
-	button.SetToolTip(_("New model"))
+	button.SetToolTip(_("New model: open the model generator wizard"))
 	### keep the green styling when the dark/light theme is applied
 	button._devsimpy_theme_ignore = True
 	button.Bind(wx.EVT_BUTTON, handler)
@@ -748,145 +749,177 @@ class MainApplication(wx.Frame):
 
 		currentPage = self.nb2.GetCurrentPage()
 
-		### Tools List - IDs come from Menu.py file
-		self.tools = [
-			tb.AddTool(
-				wx.ID_NEW, "", load_and_resize_image("new.png"), shortHelp=_("New diagram (Ctrl+N)")
-			),
-			tb.AddTool(
-				wx.ID_OPEN, "", load_and_resize_image("open.png"), shortHelp=_("Open File (Ctrl+O)")
-			),
-			tb.AddTool(
-				wx.ID_PREVIEW_PRINT,
-				"",
-				load_and_resize_image("print-preview.png"),
-				shortHelp=_("Print Preview (Ctrl+P)"),
-			),
-			tb.AddTool(
-				wx.ID_SAVE,
-				"",
-				load_and_resize_image("save.png"),
-				wx.NullBitmap,
-				shortHelp=_("Save File (Ctrl+S)"),
-				longHelp=_("Save the current diagram"),
-				clientData=currentPage,
-			),
-			tb.AddTool(
-				wx.ID_SAVEAS,
-				"",
-				load_and_resize_image("save_as.png"),
-				wx.NullBitmap,
-				shortHelp=_("Save file as"),
-				longHelp=_("Save the diagram with an another name"),
-				clientData=currentPage,
-			),
-			tb.AddTool(
-				wx.ID_UNDO,
-				"",
-				load_and_resize_image("undo.png"),
-				wx.NullBitmap,
-				shortHelp=_("Undo"),
-				longHelp=_("Click to glongHelpString=o back, hold to see history"),
-				clientData=currentPage,
-			),
-			tb.AddTool(
-				wx.ID_REDO,
-				"",
-				load_and_resize_image("redo.png"),
-				wx.NullBitmap,
-				shortHelp=_("Redo"),
-				longHelp=_("Click to go forward, hold to see history"),
-				clientData=currentPage,
-			),
-			tb.AddTool(
-				Menu.ID_ZOOMIN_DIAGRAM,
-				"",
-				load_and_resize_image("zoom+.png"),
-				wx.NullBitmap,
-				shortHelp=_("Zoom"),
-				longHelp=_("Zoom +"),
-				clientData=currentPage,
-			),
-			tb.AddTool(
-				Menu.ID_ZOOMOUT_DIAGRAM,
-				"",
-				load_and_resize_image("zoom-.png"),
-				wx.NullBitmap,
-				shortHelp=_("UnZoom"),
-				longHelp=_("Zoom -"),
-				clientData=currentPage,
-			),
-			tb.AddTool(
-				Menu.ID_UNZOOM_DIAGRAM,
-				"",
-				load_and_resize_image("no_zoom.png"),
-				wx.NullBitmap,
-				shortHelp=_("AnnuleZoom"),
-				longHelp=_("Normal size"),
-				clientData=currentPage,
-			),
-			tb.AddTool(
-				Menu.ID_PRIORITY_DIAGRAM,
-				"",
-				load_and_resize_image("priority.png"),
-				shortHelp=_("Priority (F3)"),
-			),
-			tb.AddTool(
-				Menu.ID_CHECK_DIAGRAM,
-				"",
-				load_and_resize_image("check_master.png"),
-				shortHelp=_("Debugger (F4)"),
-			),
-			tb.AddTool(
-				Menu.ID_PLUGINS_SHAPE,
-				"",
-				load_and_resize_image("plugins.png"),
-				shortHelp=_("Plugins Manager"),
-			),
-			tb.AddTool(
-				Menu.ID_SIM_DIAGRAM,
-				"",
-				load_and_resize_image("simulation.png"),
-				shortHelp=_("Simulation (F5)"),
-			),
-			tb.AddTool(
-				self.toggle_list[0],
-				"",
-				load_and_resize_image("direct_connector.png"),
-				shortHelp=_("Direct"),
-				kind=wx.ITEM_CHECK,
-			),
-			tb.AddTool(
-				self.toggle_list[1],
-				"",
-				load_and_resize_image("square_connector.png"),
-				shortHelp=_("Square"),
-				kind=wx.ITEM_CHECK,
-			),
-			tb.AddTool(
-				self.toggle_list[2],
-				"",
-				load_and_resize_image("linear_connector.png"),
-				shortHelp=_("Linear"),
-				kind=wx.ITEM_CHECK,
-			),
-			tb.AddTool(
-				self.toggle_list[3],
-				"",
-				load_and_resize_image("curve_connector.png"),
-				shortHelp=_("Curve"),
-				kind=wx.ITEM_CHECK,
-			),
-		]
+		self.tools = []
 
-		##################################################################### Abstraction hierarchy
-		# diagram = currentPage.GetDiagram()
+		def add_tool(
+			tool_id,
+			image_name,
+			short_help,
+			long_help,
+			kind=wx.ITEM_NORMAL,
+			client_data=None,
+		):
+			"""Create a toolbar tool with hover and status bar help."""
+			tool = CreateToolBarTool(
+				tb,
+				tool_id,
+				image_name,
+				short_help,
+				long_help,
+				kind=kind,
+				client_data=client_data,
+			)
+			self.tools.append(tool)
+			return tool
+
+		### File operations
+		add_tool(
+			wx.ID_NEW,
+			"new.png",
+			_("New diagram (Ctrl+N)"),
+			_("Create a new empty DEVS diagram"),
+		)
+		add_tool(
+			wx.ID_OPEN,
+			"open.png",
+			_("Open File (Ctrl+O)"),
+			_("Open an existing .dsp or .yaml diagram file"),
+		)
+		add_tool(
+			wx.ID_PREVIEW_PRINT,
+			"print-preview.png",
+			_("Print Preview (Ctrl+P)"),
+			_("Preview the current diagram before printing"),
+		)
+		add_tool(
+			wx.ID_SAVE,
+			"save.png",
+			_("Save File (Ctrl+S)"),
+			_("Save the current diagram"),
+			client_data=currentPage,
+		)
+		add_tool(
+			wx.ID_SAVEAS,
+			"save_as.png",
+			_("Save file as"),
+			_("Save the diagram under a new name"),
+			client_data=currentPage,
+		)
+
+		tb.AddSeparator()
+
+		### Edit operations
+		add_tool(
+			wx.ID_UNDO,
+			"undo.png",
+			_("Undo: revert the last action"),
+			_("Click to go back, hold to see history"),
+			client_data=currentPage,
+		)
+		add_tool(
+			wx.ID_REDO,
+			"redo.png",
+			_("Redo: reapply the last undone action"),
+			_("Click to go forward, hold to see history"),
+			client_data=currentPage,
+		)
+
+		tb.AddSeparator()
+
+		### View operations
+		add_tool(
+			Menu.ID_ZOOMIN_DIAGRAM,
+			"zoom+.png",
+			_("Zoom: enlarge the diagram"),
+			_("Zoom in the diagram view"),
+			client_data=currentPage,
+		)
+		add_tool(
+			Menu.ID_ZOOMOUT_DIAGRAM,
+			"zoom-.png",
+			_("UnZoom: reduce the diagram"),
+			_("Zoom out of the diagram view"),
+			client_data=currentPage,
+		)
+		add_tool(
+			Menu.ID_UNZOOM_DIAGRAM,
+			"no_zoom.png",
+			_("AnnuleZoom: reset zoom to normal size"),
+			_("Restore the diagram to its normal size"),
+			client_data=currentPage,
+		)
+
+		tb.AddSeparator()
+
+		### DEVS tools
+		add_tool(
+			Menu.ID_PRIORITY_DIAGRAM,
+			"priority.png",
+			_("Priority (F3): edit execution order"),
+			_("Set the execution priority of coupled models"),
+		)
+		add_tool(
+			Menu.ID_CHECK_DIAGRAM,
+			"check_master.png",
+			_("Debugger (F4): check the diagram"),
+			_("Check the current diagram for modeling errors"),
+		)
+		add_tool(
+			Menu.ID_PLUGINS_SHAPE,
+			"plugins.png",
+			_("Plugins Manager: enable/configure plugins"),
+			_("Enable, disable and configure DEVSimPy plugins"),
+		)
+		add_tool(
+			Menu.ID_SIM_DIAGRAM,
+			"simulation.png",
+			_("Simulation (F5): run the model"),
+			_("Open the simulation dialog for the current diagram"),
+		)
+
+		tb.AddSeparator()
+
+		### Connection types
+		add_tool(
+			self.toggle_list[0],
+			"direct_connector.png",
+			_("Direct: straight connection between ports"),
+			_("Draw straight connections between model ports"),
+			kind=wx.ITEM_CHECK,
+		)
+		add_tool(
+			self.toggle_list[1],
+			"square_connector.png",
+			_("Square: right-angle routed connection"),
+			_("Route connections with right-angle segments"),
+			kind=wx.ITEM_CHECK,
+		)
+		add_tool(
+			self.toggle_list[2],
+			"linear_connector.png",
+			_("Linear: diagonal straight connection"),
+			_("Draw diagonal straight connections between ports"),
+			kind=wx.ITEM_CHECK,
+		)
+		add_tool(
+			self.toggle_list[3],
+			"curve_connector.png",
+			_("Curve: smooth connection routed around models"),
+			_("Draw smooth curves routed around model blocks"),
+			kind=wx.ITEM_CHECK,
+		)
+
+		tb.AddSeparator()
+
+		### Abstraction hierarchy
 		level = currentPage.GetCurrentLevel()
 
 		level_label = wx.StaticText(tb, -1, _("Level "))
+		level_label.SetToolTip(_("Abstraction level (0 = base diagram)"))
 		self.spin = wx.SpinCtrl(
 			tb, self.toggle_list[3], str(level), pos=(55, 90), size=(50, -1), min=0, max=20
 		)
+		self.spin.SetToolTip(_("Select the abstraction level (0-20)"))
 
 		tb.AddControl(level_label)
 		tb.AddControl(self.spin)
@@ -895,88 +928,80 @@ class MainApplication(wx.Frame):
 		ID_UPWARD = self.toggle_list[4]
 		ID_DOWNWARD = self.toggle_list[5]
 
-		self.tools.append(
-			tb.AddTool(
-				ID_DOWNWARD,
-				"",
-				load_and_resize_image("downward.png"),
-				shortHelp=_("Downward rules"),
-			)
+		add_tool(
+			ID_DOWNWARD,
+			"downward.png",
+			_("Downward rules: open DAM"),
+			_("Open the Downward Abstraction Manager for the current level"),
 		)
-		self.tools.append(
-			tb.AddTool(
-				ID_UPWARD, "", load_and_resize_image("upward.png"), shortHelp=_("Upward rules")
-			)
+		add_tool(
+			ID_UPWARD,
+			"upward.png",
+			_("Upward rules: open UAM"),
+			_("Open the Upward Abstraction Manager for the current level"),
 		)
 
 		tb.EnableTool(ID_DOWNWARD, False)
 		tb.EnableTool(ID_UPWARD, False)
 
-		##############################################################################################
+		tb.AddSeparator()
 
-		# Bouton d'information de la toolbar (NOUVEAU)
+		### toolbar help button
 		ID_TOOLBAR_INFO = self.toggle_list[6]
-		self.tools.append(
-			tb.AddTool(
-				ID_TOOLBAR_INFO, "", load_and_resize_image("info.png"), shortHelp="Toolbar Help"
-			)
+		add_tool(
+			ID_TOOLBAR_INFO,
+			"info.png",
+			_("Toolbar Help: guide to all buttons"),
+			_("Show the guide for all toolbar buttons and shortcuts"),
 		)
-
-		for i in (3, 8, 12, 17, 21, 23):
-			tb.InsertSeparator(i)
 
 		### stretchable space and green "+ New Model" button on the right side of the toolbar
 		tb.AddStretchableSpace()
 		self.new_model_button = CreateNewModelButton(tb, self.OnNewModel)
 		tb.AddControl(self.new_model_button)
 
-		### undo and redo button desabled
+		### undo and redo button disabled
 		tb.EnableTool(wx.ID_UNDO, False)
 		tb.EnableTool(wx.ID_REDO, False)
 
 		tb.EnableTool(Menu.ID_PRIORITY_DIAGRAM, not "PyPDEVS" in DEFAULT_DEVS_DIRNAME)  # type: ignore  # noqa: F821
 
-		### default direct connector toogled
+		### default direct connector toggled
 		tb.ToggleTool(self.toggle_list[0], 1)
 
 		# Bindings
-		tool_bindings = [
-			self.OnNew,
-			self.OnOpenFile,
-			self.OnPrintPreview,
-			self.OnSaveFile,
-			self.OnSaveAsFile,
-			self.OnUndo,
-			self.OnRedo,
-			self.OnZoom,
-			self.OnUnZoom,
-			self.AnnuleZoom,
-			self.OnPriorityGUI,
-			self.OnCheck,
-			self.OnPlugins,
-			self.OnSimulation,
-			self.OnDirectConnector,
-			self.OnSquareConnector,
-			self.OnLinearConnector,
-			self.OnCurveConnector,
-			None,  # Placeholder for level_label (no binding)
-			None,  # Placeholder for spin (has its own binding)
-			self.OnDownWard,
-			self.OnUpWard,
-		]
+		tool_bindings = {
+			wx.ID_NEW: self.OnNew,
+			wx.ID_OPEN: self.OnOpenFile,
+			wx.ID_PREVIEW_PRINT: self.OnPrintPreview,
+			wx.ID_SAVE: self.OnSaveFile,
+			wx.ID_SAVEAS: self.OnSaveAsFile,
+			wx.ID_UNDO: self.OnUndo,
+			wx.ID_REDO: self.OnRedo,
+			Menu.ID_ZOOMIN_DIAGRAM: self.OnZoom,
+			Menu.ID_ZOOMOUT_DIAGRAM: self.OnUnZoom,
+			Menu.ID_UNZOOM_DIAGRAM: self.AnnuleZoom,
+			Menu.ID_PRIORITY_DIAGRAM: self.OnPriorityGUI,
+			Menu.ID_CHECK_DIAGRAM: self.OnCheck,
+			Menu.ID_PLUGINS_SHAPE: self.OnPlugins,
+			Menu.ID_SIM_DIAGRAM: self.OnSimulation,
+			self.toggle_list[0]: self.OnDirectConnector,
+			self.toggle_list[1]: self.OnSquareConnector,
+			self.toggle_list[2]: self.OnLinearConnector,
+			self.toggle_list[3]: self.OnCurveConnector,
+			ID_DOWNWARD: self.OnDownWard,
+			ID_UPWARD: self.OnUpWard,
+			ID_TOOLBAR_INFO: self.OnShowToolbarHelp,
+		}
 
-		for tool, handler in zip(self.tools, tool_bindings):
-			self.Bind(wx.EVT_TOOL, handler, tool)
+		for tool_id, handler in tool_bindings.items():
+			self.Bind(wx.EVT_TOOL, handler, id=tool_id)
 
 		##################################################################### Abstraction hierarchy
 		self.Bind(wx.EVT_SPINCTRL, self.OnSpin, id=self.toggle_list[3])
 		self.Bind(wx.EVT_TEXT, self.OnSpin, id=self.toggle_list[3])
 		##############################################################################################
 
-		self.Bind(wx.EVT_TOOL, self.OnUpWard, id=ID_UPWARD)
-		self.Bind(wx.EVT_TOOL, self.OnDownWard, id=ID_DOWNWARD)
-
-		self.Bind(wx.EVT_TOOL, self.OnShowToolbarHelp, id=ID_TOOLBAR_INFO)
 		tb.Realize()
 
 		# self.SetToolBar(tb)
