@@ -51,6 +51,9 @@ import re
 import pickle
 import zipfile
 import array
+import heapq
+
+from functools import lru_cache
 
 import inspect
 
@@ -2052,8 +2055,14 @@ if getattr(builtins, "GUI_FLAG", True):
 			items = iter(shapes + nodes)
 
 			for item in items:
-				# try:
-				item.draw(dc)
+				if isinstance(item, ConnectionShape):
+					item._drawing_diagram = self.diagram
+
+				try:
+					item.draw(dc)
+				finally:
+					if isinstance(item, ConnectionShape):
+						item.__dict__.pop("_drawing_diagram", None)
 				# except Exception as info:
 				# sys.stderr.write(_("Draw error: %s \n")%info)
 
@@ -3470,6 +3479,531 @@ if getattr(builtins, "GUI_FLAG", True):
 			return self.__state
 
 
+### -----------------------------------------------------------------------
+### Connection curve routing helpers
+### -----------------------------------------------------------------------
+_CURVE_CLEARANCE = 12.0
+_CURVE_CLEARANCE_FALLBACKS = (6.0, 2.0, 0.25, 0.0)
+_CURVE_STUB_LENGTH = 24.0
+_CURVE_STUB_RATIO = 0.2
+_CURVE_CORNER_RADIUS = 8.0
+_CURVE_SMOOTH_STEPS = 14
+_CURVE_BEZIER_STEPS = 28
+_CURVE_TENSION = 0.5
+_CURVE_EPSILON = 1e-7
+
+
+def _normalise_rect(rect):
+	"""Return ``rect`` as ``(x0, y0, x1, y1)`` with ordered coordinates."""
+	x0, y0, x1, y1 = (float(value) for value in rect)
+	if x1 < x0:
+		x0, x1 = x1, x0
+	if y1 < y0:
+		y0, y1 = y1, y0
+	return (x0, y0, x1, y1)
+
+
+def _inflate_rect(rect, margin):
+	"""Return ``rect`` expanded by ``margin`` on every side."""
+	x0, y0, x1, y1 = rect
+	return (x0 - margin, y0 - margin, x1 + margin, y1 + margin)
+
+
+def _point_inside_rect(point, rect, eps=_CURVE_EPSILON):
+	"""Return True when ``point`` is strictly inside ``rect``."""
+	x, y = point
+	x0, y0, x1, y1 = rect
+	return x0 + eps < x < x1 - eps and y0 + eps < y < y1 - eps
+
+
+def _segment_intersects_rect(p0, p1, rect, eps=_CURVE_EPSILON):
+	"""Return True when the segment passes through the interior of ``rect``."""
+	x0, y0, x1, y1 = rect
+	px, py = p0
+	qx, qy = p1
+
+	if max(px, qx) <= x0 + eps or min(px, qx) >= x1 - eps:
+		return False
+	if max(py, qy) <= y0 + eps or min(py, qy) >= y1 - eps:
+		return False
+
+	dx = qx - px
+	dy = qy - py
+	enter, leave = 0.0, 1.0
+
+	for origin, delta, low, high in (
+		(px, dx, x0, x1),
+		(py, dy, y0, y1),
+	):
+		if abs(delta) < eps:
+			if origin <= low + eps or origin >= high - eps:
+				return False
+			continue
+
+		t1 = (low - origin) / delta
+		t2 = (high - origin) / delta
+		if t1 > t2:
+			t1, t2 = t2, t1
+
+		enter = max(enter, t1)
+		leave = min(leave, t2)
+		if enter >= leave - eps:
+			return False
+
+	return leave - enter > eps
+
+
+def _path_avoids_rects(points, rects):
+	"""Return True when no segment of ``points`` crosses a rectangle interior."""
+	if len(points) < 2 or not rects:
+		return True
+
+	for p0, p1 in zip(points, points[1:]):
+		for rect in rects:
+			if _segment_intersects_rect(p0, p1, rect):
+				return False
+
+	return True
+
+
+def _shape_bounds_rect(shape):
+	"""Return the rectangular bounds of ``shape``, or None when unavailable."""
+	try:
+		xs = [float(value) for value in shape.x]
+		ys = [float(value) for value in shape.y]
+	except (AttributeError, TypeError, ValueError):
+		return None
+
+	if len(xs) < 2 or len(ys) < 2:
+		return None
+
+	rect = _normalise_rect((min(xs), min(ys), max(xs), max(ys)))
+
+	if rect[2] - rect[0] <= _CURVE_EPSILON or rect[3] - rect[1] <= _CURVE_EPSILON:
+		return None
+	if not all(isfinite(value) for value in rect):
+		return None
+
+	return rect
+
+
+def _connection_obstacle_sets(diagram, connection=None):
+	"""Return ``(other_rects, host_rects)`` for a connection.
+
+	``other_rects`` contains every block that is not an endpoint host, while
+	``host_rects`` contains the source and target blocks themselves. Host
+	blocks stay at their raw bounds so the route cannot cross the connected
+	model while still letting the port segment leave its border.
+	"""
+	if diagram is None:
+		return [], []
+
+	try:
+		shapes = list(diagram.GetShapeList())
+	except Exception:
+		return [], []
+
+	host_ids = set()
+	if connection is not None:
+		for endpoint in (
+			getattr(connection, "input", None),
+			getattr(connection, "output", None),
+		):
+			if endpoint:
+				host_ids.add(id(endpoint[0]))
+
+	other = []
+	hosts = []
+	for shape in shapes:
+		if not isinstance(shape, Block):
+			continue
+
+		rect = _shape_bounds_rect(shape)
+		if rect is None:
+			continue
+
+		if id(shape) in host_ids:
+			if rect not in hosts:
+				hosts.append(rect)
+		else:
+			other.append(rect)
+
+	return other, hosts
+
+
+def _port_direction_vector(shape, port_type):
+	"""Return the outward unit vector of a model port side."""
+	vectors = {
+		"est": (1.0, 0.0),
+		"ouest": (-1.0, 0.0),
+		"nord": (0.0, -1.0),
+		"sud": (0.0, 1.0),
+	}
+	default_key = "est" if port_type == "output" else "ouest"
+
+	if shape is None:
+		return vectors[default_key]
+
+	attribute = "output_direction" if port_type == "output" else "input_direction"
+	direction = getattr(shape, attribute, default_key)
+	if isinstance(direction, str):
+		direction = direction.lower()
+
+	return vectors.get(direction, vectors[default_key])
+
+
+def _dedupe_points(points, eps=1e-6):
+	"""Remove consecutive duplicate points from a coordinate sequence."""
+	cleaned = []
+
+	for point in points:
+		point = (float(point[0]), float(point[1]))
+
+		if (
+			not cleaned
+			or abs(point[0] - cleaned[-1][0]) > eps
+			or abs(point[1] - cleaned[-1][1]) > eps
+		):
+			cleaned.append(point)
+
+	return cleaned
+
+
+def _cubic_bezier_points(p0, cp1, cp2, p1, steps=_CURVE_BEZIER_STEPS):
+	"""Return sampled points along a cubic Bezier curve."""
+	points = [p0]
+
+	for index in range(1, steps + 1):
+		t = index / float(steps)
+		mt = 1.0 - t
+		x = (
+			mt**3 * p0[0]
+			+ 3.0 * mt**2 * t * cp1[0]
+			+ 3.0 * mt * t**2 * cp2[0]
+			+ t**3 * p1[0]
+		)
+		y = (
+			mt**3 * p0[1]
+			+ 3.0 * mt**2 * t * cp1[1]
+			+ 3.0 * mt * t**2 * cp2[1]
+			+ t**3 * p1[1]
+		)
+		points.append((x, y))
+
+	return _dedupe_points(points)
+
+
+def _visibility_path(start, end, rects):
+	"""Return the shortest polyline from ``start`` to ``end`` avoiding ``rects``."""
+	if any(_point_inside_rect(start, rect) for rect in rects):
+		return None
+	if any(_point_inside_rect(end, rect) for rect in rects):
+		return None
+	if all(not _segment_intersects_rect(start, end, rect) for rect in rects):
+		return [start, end]
+
+	nodes = [start, end]
+	seen = {
+		(round(start[0], 6), round(start[1], 6)),
+		(round(end[0], 6), round(end[1], 6)),
+	}
+
+	for x0, y0, x1, y1 in rects:
+		for corner in ((x0, y0), (x0, y1), (x1, y0), (x1, y1)):
+			key = (round(corner[0], 6), round(corner[1], 6))
+
+			if key in seen:
+				continue
+			if any(_point_inside_rect(corner, rect) for rect in rects):
+				continue
+
+			seen.add(key)
+			nodes.append(corner)
+
+	count = len(nodes)
+	adjacency = [[] for _ in range(count)]
+
+	for index in range(count):
+		for other in range(index + 1, count):
+			if not all(
+				not _segment_intersects_rect(nodes[index], nodes[other], rect)
+				for rect in rects
+			):
+				continue
+
+			distance = hypot(
+				nodes[other][0] - nodes[index][0],
+				nodes[other][1] - nodes[index][1],
+			)
+			adjacency[index].append((other, distance))
+			adjacency[other].append((index, distance))
+
+	distances = [float("inf")] * count
+	previous = [-1] * count
+	distances[0] = 0.0
+	queue = [(0.0, 0)]
+
+	while queue:
+		distance, index = heapq.heappop(queue)
+
+		if distance > distances[index] + _CURVE_EPSILON:
+			continue
+		if index == 1:
+			break
+
+		for neighbour, weight in adjacency[index]:
+			candidate = distance + weight
+
+			if candidate + _CURVE_EPSILON < distances[neighbour]:
+				distances[neighbour] = candidate
+				previous[neighbour] = index
+				heapq.heappush(queue, (candidate, neighbour))
+
+	if previous[1] == -1:
+		return None
+
+	path = []
+	index = 1
+	while index != -1:
+		path.append(nodes[index])
+		index = previous[index]
+
+	path.reverse()
+	return path
+
+
+def _obstacle_free_route(start, end, obstacles, host_rects):
+	"""Return a route from ``start`` to ``end`` that avoids all blocks.
+
+	Other blocks are inflated by a decreasing clearance margin while host
+	blocks keep their raw bounds so the route can touch their border at the
+	connection ports.
+	"""
+	for margin in (_CURVE_CLEARANCE, *_CURVE_CLEARANCE_FALLBACKS):
+		inflated = [_inflate_rect(rect, margin) for rect in obstacles]
+		path = _visibility_path(start, end, inflated + list(host_rects))
+
+		if path is not None:
+			return path
+
+	return None
+
+
+def _catmull_rom_points(points, steps=_CURVE_SMOOTH_STEPS):
+	"""Return a smooth curve sampled through Catmull-Rom control points."""
+	if len(points) < 2:
+		return list(points)
+	if len(points) == 2:
+		return [points[0], points[1]]
+
+	tangents = []
+
+	for index in range(len(points)):
+		if index == 0:
+			tangent = (
+				points[1][0] - points[0][0],
+				points[1][1] - points[0][1],
+			)
+		elif index == len(points) - 1:
+			tangent = (
+				points[-1][0] - points[-2][0],
+				points[-1][1] - points[-2][1],
+			)
+		else:
+			tangent = (
+				(points[index + 1][0] - points[index - 1][0]) * _CURVE_TENSION,
+				(points[index + 1][1] - points[index - 1][1]) * _CURVE_TENSION,
+			)
+
+		tangents.append(tangent)
+
+	curve = [points[0]]
+
+	for index in range(len(points) - 1):
+		p0 = points[index]
+		p1 = points[index + 1]
+		t0 = tangents[index]
+		t1 = tangents[index + 1]
+		cp1 = (p0[0] + t0[0] / 3.0, p0[1] + t0[1] / 3.0)
+		cp2 = (p1[0] - t1[0] / 3.0, p1[1] - t1[1] / 3.0)
+
+		for step in range(1, steps + 1):
+			t = step / float(steps)
+			mt = 1.0 - t
+			x = (
+				mt**3 * p0[0]
+				+ 3.0 * mt**2 * t * cp1[0]
+				+ 3.0 * mt * t**2 * cp2[0]
+				+ t**3 * p1[0]
+			)
+			y = (
+				mt**3 * p0[1]
+				+ 3.0 * mt**2 * t * cp1[1]
+				+ 3.0 * mt * t**2 * cp2[1]
+				+ t**3 * p1[1]
+			)
+			curve.append((x, y))
+
+	return _dedupe_points(curve)
+
+
+def _rounded_polyline_points(points, radius=_CURVE_CORNER_RADIUS, steps=6):
+	"""Return a polyline with rounded corners for safe fallback rendering."""
+	if len(points) < 3:
+		return list(points)
+
+	result = [points[0]]
+
+	for index in range(1, len(points) - 1):
+		previous = points[index - 1]
+		corner = points[index]
+		following = points[index + 1]
+		v1 = (previous[0] - corner[0], previous[1] - corner[1])
+		v2 = (following[0] - corner[0], following[1] - corner[1])
+		length1 = hypot(*v1)
+		length2 = hypot(*v2)
+
+		if length1 <= _CURVE_EPSILON or length2 <= _CURVE_EPSILON:
+			result.append(corner)
+			continue
+
+		corner_radius = min(radius, length1 / 2.0, length2 / 2.0)
+		start = (
+			corner[0] + v1[0] * (corner_radius / length1),
+			corner[1] + v1[1] * (corner_radius / length1),
+		)
+		end = (
+			corner[0] + v2[0] * (corner_radius / length2),
+			corner[1] + v2[1] * (corner_radius / length2),
+		)
+
+		for step in range(steps + 1):
+			t = step / float(steps)
+			mt = 1.0 - t
+			x = mt * mt * start[0] + 2.0 * mt * t * corner[0] + t * t * end[0]
+			y = mt * mt * start[1] + 2.0 * mt * t * corner[1] + t * t * end[1]
+			result.append((x, y))
+
+	result.append(points[-1])
+	return _dedupe_points(result)
+
+
+def _smooth_connection_points(anchors, obstacles):
+	"""Smooth routing anchors, falling back to a guaranteed safe polyline."""
+	cleaned = _dedupe_points(anchors)
+
+	if len(cleaned) < 3:
+		return cleaned
+
+	smoothed = _catmull_rom_points(cleaned)
+	if _path_avoids_rects(smoothed, obstacles):
+		return smoothed
+
+	rounded = _rounded_polyline_points(cleaned)
+	if _path_avoids_rects(rounded, obstacles):
+		return rounded
+
+	return cleaned
+
+
+def _compute_connection_curve_points(
+	points, start_direction, end_direction, obstacles, host_rects
+):
+	"""Compute the sampled connection curve while avoiding model blocks."""
+	raw_rects = list(obstacles) + list(host_rects)
+
+	if len(points) < 2:
+		return list(points)
+
+	if len(points) > 2:
+		### preserve user-placed intermediate waypoints, smoothing them safely
+		return _smooth_connection_points(points, raw_rects)
+
+	p0, p1 = points
+	distance = hypot(p1[0] - p0[0], p1[1] - p0[1])
+	if distance <= _CURVE_EPSILON:
+		return [p0]
+
+	offset = min(160.0, distance * 0.4)
+	cp1 = (
+		p0[0] + start_direction[0] * offset,
+		p0[1] + start_direction[1] * offset,
+	)
+	cp2 = (
+		p1[0] + end_direction[0] * offset,
+		p1[1] + end_direction[1] * offset,
+	)
+	direct = _cubic_bezier_points(p0, cp1, cp2, p1)
+
+	if not raw_rects or _path_avoids_rects(direct, raw_rects):
+		return direct
+
+	route = _obstacle_free_route(p0, p1, obstacles, host_rects)
+	if route is None:
+		### overlapping blocks or a port buried inside another model:
+		### keep a readable curve as a last resort
+		return direct
+
+	stub_length = min(_CURVE_STUB_LENGTH, distance * _CURVE_STUB_RATIO)
+	anchors = [p0]
+	if stub_length > _CURVE_EPSILON:
+		anchors.append(
+			(
+				p0[0] + start_direction[0] * stub_length,
+				p0[1] + start_direction[1] * stub_length,
+			)
+		)
+	anchors.extend(route[1:-1])
+	if stub_length > _CURVE_EPSILON:
+		anchors.append(
+			(
+				p1[0] + end_direction[0] * stub_length,
+				p1[1] + end_direction[1] * stub_length,
+			)
+		)
+	anchors.append(p1)
+	anchors = _dedupe_points(anchors)
+
+	if not _path_avoids_rects(anchors, raw_rects):
+		anchors = _dedupe_points(route)
+
+	return _smooth_connection_points(anchors, raw_rects)
+
+
+@lru_cache(maxsize=512)
+def _cached_connection_curve_points(
+	points, start_direction, end_direction, obstacles, host_rects
+):
+	"""Memoised wrapper around ``_compute_connection_curve_points``."""
+	return tuple(
+		_compute_connection_curve_points(
+			list(points),
+			start_direction,
+			end_direction,
+			list(obstacles),
+			list(host_rects),
+		)
+	)
+
+
+def _connection_curve_points(points, start_direction, end_direction, obstacles, host_rects=()):
+	"""Compute a smooth connection curve that does not cross model blocks."""
+	cleaned = _dedupe_points(points)
+	if len(cleaned) < 2:
+		return cleaned
+
+	key_obstacles = tuple(tuple(rect) for rect in obstacles)
+	key_hosts = tuple(tuple(rect) for rect in host_rects)
+	result = _cached_connection_curve_points(
+		tuple(cleaned),
+		tuple(start_direction),
+		tuple(end_direction),
+		key_obstacles,
+		key_hosts,
+	)
+	return list(result)
+
+
 # -----------------------------------------------------------
 class LinesShape(Shape):
 	"""Line Shape Class."""
@@ -3519,10 +4053,13 @@ class LinesShape(Shape):
 
 		integer_list = [(int(x), int(y)) for x, y in L]
 
-		if ShapeCanvas.CONNECTOR_TYPE == "curve":
-			dc.DrawSpline(integer_list)
-		else:
+		if len(integer_list) >= 2:
 			dc.DrawLines(integer_list)
+
+		### Draw rect at the start of the line
+		dc.SetBrush(wx.Brush(BLACK, wx.BRUSHSTYLE_SOLID))
+		p0 = wx.Point(int(self.x[0] - 5), int(self.y[0] - 5))
+		wx.DC.DrawRectangle(dc, p0, wx.Size(10, 10))
 
 		### Draw rect at the start of the line
 		dc.SetBrush(wx.Brush(BLACK, wx.BRUSHSTYLE_SOLID))
@@ -3557,32 +4094,13 @@ class LinesShape(Shape):
 			)
 
 	def get_bezier_curve_points(self, points):
-		"""Generate control points for smooth curve."""
+		"""Generate sampled points for a smooth curve."""
+		cleaned = _dedupe_points(points)
 
-		if len(points) < 3:
-			return points
+		if len(cleaned) < 3:
+			return cleaned
 
-		bezier_points = []
-		bezier_points.append(points[0])
-
-		for i in range(1, len(points) - 1):
-			p0 = points[i - 1]
-			p1 = points[i]
-			p2 = points[i + 1]
-
-			cx1 = (p0[0] + p1[0]) / 2
-			cy1 = (p0[1] + p1[1]) / 2
-
-			cx2 = (p1[0] + p2[0]) / 2
-			cy2 = (p1[1] + p2[1]) / 2
-
-			bezier_points.append((cx1, cy1))
-			bezier_points.append(p1)
-			bezier_points.append((cx2, cy2))
-
-		bezier_points.append(points[-1])
-
-		return bezier_points
+		return _catmull_rom_points(cleaned)
 
 	def HitTest(self, x, y):
 		"""Hit test for line"""
@@ -3965,6 +4483,28 @@ class ConnectionShape(LinesShape, Resizeable, Selectable, Structurable):
 		# self.dashed = not self.enable
 
 		LinesShape.draw(self, dc)
+
+	def get_bezier_curve_points(self, points):
+		"""Return a smooth curve routed around model blocks."""
+		cleaned = _dedupe_points(points)
+		if len(cleaned) < 2:
+			return cleaned
+
+		start_host = self.input[0] if self.input else None
+		end_host = self.output[0] if self.output else None
+		start_direction = _port_direction_vector(start_host, "output")
+		end_direction = _port_direction_vector(end_host, "input")
+		obstacles, host_rects = _connection_obstacle_sets(
+			getattr(self, "_drawing_diagram", None), self
+		)
+
+		return _connection_curve_points(
+			cleaned,
+			start_direction,
+			end_direction,
+			obstacles,
+			host_rects,
+		)
 
 	def lock(self):
 		"""Lock the connection shape and its connected models"""

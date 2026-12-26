@@ -86,6 +86,28 @@ else:
 		pass
 
 
+def CreateToolBarTool(
+	toolbar,
+	tool_id,
+	image_name,
+	short_help,
+	long_help,
+	kind=None,
+	client_data=None,
+):
+	"""Add a wx.ToolBar tool with an icon, hover tooltip and long help."""
+	return toolbar.AddTool(
+		tool_id,
+		"",
+		load_and_resize_image(image_name),
+		wx.NullBitmap,
+		kind=wx.ITEM_NORMAL if kind is None else kind,
+		shortHelp=short_help,
+		longHelp=long_help,
+		clientData=client_data,
+	)
+
+
 ### for replaceAll
 import fileinput
 
