@@ -25,6 +25,7 @@
 #################
 
 __pycache__/
+.pytest_cache/
 *.py[cod]
 *.pyo
 
@@ -61,6 +62,7 @@ develop-eggs/
 
 *.log
 *.out
+devsimpy/out/
 *.report
 mypy-report.txt
 
