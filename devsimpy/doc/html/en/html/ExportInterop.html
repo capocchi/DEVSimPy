@@ -1,0 +1,178 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Export, Import &amp; Interoperability - DEVSimPy User Guide - DEVSimPy</title>
+<style type="text/css">
+/* DEVSimPy HTML Help - compatible with wx.html.HtmlWindow */
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10pt;
+    color: #222222;
+    background-color: #ffffff;
+    margin: 12px;
+}
+h1 {
+    font-size: 20pt;
+    color: #145a86;
+    border-bottom: 2px solid #d6e6f2;
+    padding-bottom: 4px;
+    margin-top: 4px;
+}
+h2 {
+    font-size: 14pt;
+    color: #145a86;
+    margin-top: 22px;
+    margin-bottom: 6px;
+}
+h3 {
+    font-size: 11.5pt;
+    color: #333333;
+    margin-top: 14px;
+    margin-bottom: 4px;
+}
+p {
+    margin-top: 6px;
+    margin-bottom: 8px;
+}
+p.lead {
+    font-size: 11pt;
+    color: #333333;
+}
+ul, ol {
+    margin-top: 4px;
+    margin-bottom: 10px;
+}
+li {
+    margin-bottom: 3px;
+}
+pre {
+    background-color: #f4f6f8;
+    border: 1px solid #ccd6df;
+    padding: 7px;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    color: #1f2933;
+}
+code {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    background-color: #f2f4f6;
+    color: #102a43;
+}
+a {
+    color: #0b5ea8;
+}
+table.grid {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 14px;
+}
+table.grid th {
+    background-color: #e8f1f8;
+    border: 1px solid #b8cbd9;
+    text-align: left;
+    padding: 4px 6px;
+    color: #123b56;
+}
+table.grid td {
+    border: 1px solid #cfdae2;
+    padding: 4px 6px;
+    vertical-align: top;
+}
+table.nav {
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 8px;
+    border-top: 1px solid #d6e6f2;
+    border-bottom: 1px solid #d6e6f2;
+}
+table.nav td {
+    font-size: 9pt;
+    padding: 4px;
+}
+.banner {
+    font-size: 9pt;
+    color: #145a86;
+    border-bottom: 2px solid #145a86;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+}
+.figure {
+    margin: 10px 0 16px 0;
+    padding: 8px;
+    border: 1px solid #d0dbe3;
+    background-color: #fafcfd;
+}
+.caption {
+    font-size: 9pt;
+    color: #555555;
+    margin-top: 4px;
+}
+.note {
+    background-color: #fff8e1;
+    border: 1px solid #e6c96b;
+    padding: 8px;
+    margin: 10px 0;
+}
+.footer {
+    margin-top: 24px;
+    border-top: 1px solid #d6e6f2;
+    padding-top: 6px;
+    font-size: 8.5pt;
+    color: #666666;
+}
+table.toc td {
+    padding: 3px 6px;
+    vertical-align: top;
+    border-bottom: 1px dotted #d0dbe3;
+}
+
+</style>
+<link rel="stylesheet" type="text/css" href="style.css">
+</head>
+<body>
+<div class="banner"><img src="img/logo.png" width="24" height="24" alt=""> <strong>DEVSimPy 6.0</strong> &mdash; DEVSimPy User Guide</div><table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="AIAssistant.html">&#8592; Previous: AI Assistant</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="LibrariesPlugins.html">Next: Libraries &amp; Plugins &#8594;</a></td></tr></table>
+<h1><font color="#145A86">Export, Import &amp; Interoperability</font></h1>
+<p class="lead">DEVSimPy models can be exported to standalone packages, REST servers, streaming workers, XML/JSON/JavaScript and YAML for multi-agent environments.</p>
+
+<h2><font color="#145A86">From the File menu</font></h2>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Action</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Use</font></th></tr>
+<tr><td><strong>File &gt; Export &gt; To REST Server</strong></td><td>Send the current diagram to a DEVSimPy-rest server for remote simulation.</td></tr>
+<tr><td><strong>File &gt; Export &gt; To Standalone</strong></td><td>Generate a zip archive that can run a YAML simulation without the GUI using <code>devsimpy-nogui.py</code>.</td></tr>
+<tr><td><strong>File &gt; Import XML SES file</strong></td><td>Import SES specifications produced by a Python SES editor.</td></tr>
+<tr><td><strong>File &gt; ScreenShot</strong></td><td>Capture the current screen/diagram into an image.</td></tr>
+</table>
+
+<h2><font color="#145A86">Per-model exports</font></h2>
+<p>Right-click a model shape and open the <strong>Export</strong> submenu to export it in several formats:</p>
+<ul>
+<li><strong>AMD</strong> — model archive containing the atomic/coupled model definition and code.</li>
+<li><strong>CMD</strong> — coupled model archive.</li>
+<li><strong>XML</strong> — XML representation of the model.</li>
+<li><strong>JS</strong> — JavaScript/Join representation.</li>
+<li><strong>Broker Worker</strong> — standalone package runnable with a Kafka-based simulator.</li>
+</ul>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>python devsimpy-nogui.py model.dsp -zip package.zip -sim_kernel -docker
+python devsimpy-nogui.py model.dsp -js
+python devsimpy-nogui.py model.dsp -json</pre></td></tr></table>
+
+<h2><font color="#145A86">YAML and multi-agent extensions</font></h2>
+<p>DEVSimPy can open YAML diagrams and export YAML files used by <strong>DEVSimPy-mob</strong> for multi-agent extensions. YAML can also serve as input to the headless simulation and standalone export modes.</p>
+
+<h2><font color="#145A86">Distributed simulation and brokers</font></h2>
+<p>With the <strong>BrokerDEVS</strong> kernel, models can communicate through message brokers. Configure the message format (<em>DEVSStreaming</em>, custom formats) and broker (Kafka, MQTT, RabbitMQ) in <strong>Preferences &gt; Simulation</strong>. Use the broker configuration dialog to test the connection; the required broker library must be installed (for example <code>paho-mqtt</code>, <code>kafka-python</code> or <code>confluent_kafka</code>).</p>
+
+<h2><font color="#145A86">Inspection from the CLI</font></h2>
+<p>The command-line tool provides machine-readable JSON output for model structure and parameters:</p>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>python devsimpy-nogui.py model.dsp -json
+python devsimpy-nogui.py model.dsp -blockslist
+python devsimpy-nogui.py model.dsp -blockargs RandomGenerator_1
+python devsimpy-nogui.py model.dsp -blockargs RandomGenerator_1 -updateblockargs "{'maxValue': 20}"</pre></td></tr></table>
+<p>See <a href="CommandLine.html">Command Line</a> for the complete option reference.</p>
+<table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="AIAssistant.html">&#8592; Previous: AI Assistant</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="LibrariesPlugins.html">Next: Libraries &amp; Plugins &#8594;</a></td></tr></table>
+<br><hr><font size="2" color="#666666">DEVSimPy 6.0 User Guide. Generated from HTML sources in devsimpy/doc/html/en.</font>
+</body>
+</html>

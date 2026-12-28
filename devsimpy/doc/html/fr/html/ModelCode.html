@@ -1,0 +1,218 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Écrire le code d&#x27;un modèle - Guide utilisateur DEVSimPy - DEVSimPy</title>
+<style type="text/css">
+/* DEVSimPy HTML Help - compatible with wx.html.HtmlWindow */
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10pt;
+    color: #222222;
+    background-color: #ffffff;
+    margin: 12px;
+}
+h1 {
+    font-size: 20pt;
+    color: #145a86;
+    border-bottom: 2px solid #d6e6f2;
+    padding-bottom: 4px;
+    margin-top: 4px;
+}
+h2 {
+    font-size: 14pt;
+    color: #145a86;
+    margin-top: 22px;
+    margin-bottom: 6px;
+}
+h3 {
+    font-size: 11.5pt;
+    color: #333333;
+    margin-top: 14px;
+    margin-bottom: 4px;
+}
+p {
+    margin-top: 6px;
+    margin-bottom: 8px;
+}
+p.lead {
+    font-size: 11pt;
+    color: #333333;
+}
+ul, ol {
+    margin-top: 4px;
+    margin-bottom: 10px;
+}
+li {
+    margin-bottom: 3px;
+}
+pre {
+    background-color: #f4f6f8;
+    border: 1px solid #ccd6df;
+    padding: 7px;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    color: #1f2933;
+}
+code {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    background-color: #f2f4f6;
+    color: #102a43;
+}
+a {
+    color: #0b5ea8;
+}
+table.grid {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 14px;
+}
+table.grid th {
+    background-color: #e8f1f8;
+    border: 1px solid #b8cbd9;
+    text-align: left;
+    padding: 4px 6px;
+    color: #123b56;
+}
+table.grid td {
+    border: 1px solid #cfdae2;
+    padding: 4px 6px;
+    vertical-align: top;
+}
+table.nav {
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 8px;
+    border-top: 1px solid #d6e6f2;
+    border-bottom: 1px solid #d6e6f2;
+}
+table.nav td {
+    font-size: 9pt;
+    padding: 4px;
+}
+.banner {
+    font-size: 9pt;
+    color: #145a86;
+    border-bottom: 2px solid #145a86;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+}
+.figure {
+    margin: 10px 0 16px 0;
+    padding: 8px;
+    border: 1px solid #d0dbe3;
+    background-color: #fafcfd;
+}
+.caption {
+    font-size: 9pt;
+    color: #555555;
+    margin-top: 4px;
+}
+.note {
+    background-color: #fff8e1;
+    border: 1px solid #e6c96b;
+    padding: 8px;
+    margin: 10px 0;
+}
+.footer {
+    margin-top: 24px;
+    border-top: 1px solid #d6e6f2;
+    padding-top: 6px;
+    font-size: 8.5pt;
+    color: #666666;
+}
+table.toc td {
+    padding: 3px 6px;
+    vertical-align: top;
+    border-bottom: 1px dotted #d0dbe3;
+}
+
+</style>
+<link rel="stylesheet" type="text/css" href="style.css">
+</head>
+<body>
+<div class="banner"><img src="img/logo.png" width="24" height="24" alt=""> <strong>DEVSimPy 6.0</strong> &mdash; Guide utilisateur DEVSimPy</div><table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Modeling.html">&#8592; Précédent: Construire des modèles DEVS</a></td><td align="center"><a href="toc.html">Sommaire</a></td><td align="right"><a href="Simulation.html">Suivant: Exécuter des simulations &#8594;</a></td></tr></table>
+<h1><font color="#145A86">Écrire le code d'un modèle</font></h1>
+<p class="lead">Les modèles atomiques DEVS sont des classes Python héritant de <code>DomainBehavior</code> ; les modèles couplés héritent de <code>DomainStructure</code>. DEVSimPy adapte ces interfaces au noyau sélectionné dans les préférences.</p>
+
+<h2><font color="#145A86">Imports et classes de base</font></h2>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>from DomainInterface import DomainBehavior
+from DomainInterface import DomainStructure
+from DomainInterface.Object import Message</pre></td></tr></table>
+<p>Utiliser les imports <code>DomainInterface</code> maintient votre modèle compatible avec le noyau actif (<code>PyDEVS</code>, <code>PyPDEVS</code> ou <code>BrokerDEVS</code>) ainsi qu'avec l'assistant IA intégré.</p>
+
+<h2><font color="#145A86">Squelette d'un modèle atomique</font></h2>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>from DomainInterface import DomainBehavior
+from DomainInterface.Object import Message
+
+class MyAtomicModel(DomainBehavior):
+    def __init__(self):
+        DomainBehavior.__init__(self)
+        self.initPhase("active", 1.0)
+        self.state["count"] = 0
+
+    def intTransition(self):
+        self.state["count"] += 1
+        return self.getState()["phase"]
+
+    def extTransition(self, inputs):
+        for msg in inputs:
+            self.state["count"] += 1
+        return self.getState()["phase"]
+
+    def outputFnc(self):
+        if self.state["count"] &gt; 0:
+            self.poke(self.OPorts[0], Message(self.state["count"]))
+        return {}
+
+    def timeAdvance(self):
+        return self.getSigma()</pre></td></tr></table>
+<p>Les signatures des méthodes peuvent varier légèrement selon le noyau ; les modèles de prompts de l'IA et les exemples fournis dans <code>Domain/</code> constituent la meilleure référence. Les méthodes typiques sont :</p>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Méthode</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Rôle</font></th></tr>
+<tr><td><code>__init__</code></td><td>Initialise l'état avec <code>initPhase(phase, sigma)</code> et les attributs personnalisés.</td></tr>
+<tr><td><code>intTransition</code></td><td>Transition interne : détermine le nouvel état lorsque l'avancement dans le temps expire.</td></tr>
+<tr><td><code>extTransition(inputs)</code></td><td>Transition externe : réagit aux messages entrants ; utilisez <code>getElapsed()</code> pour le temps écoulé.</td></tr>
+<tr><td><code>outputFnc</code></td><td>Produit les messages de sortie avec <code>poke(port, Message(valeur))</code>.</td></tr>
+<tr><td><code>timeAdvance</code></td><td>Retourne le délai jusqu'au prochain événement interne (<code>getSigma()</code> ou <code>INFINITY</code> pour se passiver).</td></tr>
+</table>
+
+<h2><font color="#145A86">Aide-mémoire sur l'état et les ports</font></h2>
+<ul>
+<li>État : <code>getState()</code>, <code>getStatus()</code>, <code>getPhase()</code>, <code>getSigma()</code>, <code>getElapsed()</code>, <code>phaseIs(name)</code>, <code>holdIn(phase, sigma)</code>, <code>passivate()</code>, <code>passivateIn(phase)</code>, <code>setStatus()</code>, <code>setSigma()</code>, <code>setState()</code>.</li>
+<li>Messages et ports : <code>peek(port, *args)</code>, <code>peek_all()</code>, <code>poke(port, value)</code>, <code>getMsgValue(msg)</code>, <code>getMsgTime(msg)</code>, <code>getPortId(port)</code>.</li>
+<li>Lorsqu'un bloc Python atomique (<em>CodeBlock</em>) est placé dans un diagramme, ses ports sont créés automatiquement à partir des nombres d'entrées et de sorties configurés. Utilisez <code>self.IPorts</code> et écrivez vers <code>self.OPorts</code> plutôt que de déclarer des ports en double dans le constructeur.</li>
+</ul>
+
+<h2><font color="#145A86">Squelette d'un modèle couplé</font></h2>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>from DomainInterface import DomainStructure
+
+class MyCoupledModel(DomainStructure):
+    def __init__(self):
+        DomainStructure.__init__(self)
+        # Ajoutez et connectez les sous-modèles selon l'API du noyau actif.
+        # DEVSimPy construit les modèles couplés à partir des diagrammes et des archives .amd.</pre></td></tr></table>
+<p>En pratique, la plupart des modèles couplés sont assemblés visuellement sous forme de diagrammes et enregistrés dans des fichiers <code>.dsp</code> ou exportés sous forme d'archives, ce qui évite d'écrire à la main le code de couplage propre à chaque noyau.</p>
+
+<h2><font color="#145A86">Bibliothèque Domain fournie</font></h2>
+<p>Le répertoire <code>Domain</code> contient des blocs atomiques réutilisables. Des générateurs tels que <code>RandomGenerator</code>, <code>FileGenerator</code> et <code>XMLGenerator</code> produisent des valeurs ; des collecteurs comme <code>To_Stdout</code>, <code>MessagesCollector</code>, <code>To_Disk</code> et <code>QuickScope</code> les enregistrent ou les affichent ; les blocs FSM et Web fournissent des machines à états et des sources web.</p>
+
+<h2><font color="#145A86">Utiliser l'éditeur intégré</font></h2>
+<p>Un clic droit sur un modèle puis <strong>Edit</strong> ouvre son fichier Python dans l'éditeur de code DEVSimPy. L'éditeur propose la coloration syntaxique, le repli de code, annuler/rétablir, la recherche, un sélecteur d'insertion, un éditeur externe facultatif (configuré dans les préférences) et un panneau d'assistance IA facultatif.</p>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/editor_ai.png" width="680" alt="Éditeur de code DEVSimPy avec le panneau d'assistance IA"><br><font size="2" color="#555555">L'éditeur de code intégré avec le panneau d'assistance IA ancré sous le code. Choisissez <em>Ask</em> ou <em>Build</em>, joignez éventuellement des fichiers, puis envoyez la demande ; <em>Insert/Replace</em> applique le code généré.</font></td></tr></table>
+<p>Enregistrez le fichier, rechargez la bibliothèque (<strong>Libraries &gt; Reload</strong>) et mettez à jour l'archive du modèle si nécessaire avant d'utiliser la classe modifiée dans un diagramme.</p>
+
+<h2><font color="#145A86">Liste de vérification</font></h2>
+<ul>
+<li>Importez uniquement depuis <code>DomainInterface</code> et les modules standard de Python.</li>
+<li>Ne recréez pas les ports déjà générés par un CodeBlock.</li>
+<li>Utilisez <code>INFINITY</code> (et non une grande valeur numérique) pour vous passiver.</li>
+<li>Lancez le <strong>Débogueur</strong> (<code>F4</code>) et une courte simulation avec une date de fin finie.</li>
+<li>Pour le code généré par IA, relisez toujours le code et exécutez les outils de validation avant de faire confiance aux résultats.</li>
+</ul>
+<table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Modeling.html">&#8592; Précédent: Construire des modèles DEVS</a></td><td align="center"><a href="toc.html">Sommaire</a></td><td align="right"><a href="Simulation.html">Suivant: Exécuter des simulations &#8594;</a></td></tr></table>
+<br><hr><font size="2" color="#666666">Guide utilisateur DEVSimPy 6.0. Généré à partir des sources HTML de devsimpy/doc/html/fr.</font>
+</body>
+</html>

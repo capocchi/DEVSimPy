@@ -1,0 +1,189 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Introduction - Guide utilisateur DEVSimPy - DEVSimPy</title>
+<style type="text/css">
+/* DEVSimPy HTML Help - compatible with wx.html.HtmlWindow */
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10pt;
+    color: #222222;
+    background-color: #ffffff;
+    margin: 12px;
+}
+h1 {
+    font-size: 20pt;
+    color: #145a86;
+    border-bottom: 2px solid #d6e6f2;
+    padding-bottom: 4px;
+    margin-top: 4px;
+}
+h2 {
+    font-size: 14pt;
+    color: #145a86;
+    margin-top: 22px;
+    margin-bottom: 6px;
+}
+h3 {
+    font-size: 11.5pt;
+    color: #333333;
+    margin-top: 14px;
+    margin-bottom: 4px;
+}
+p {
+    margin-top: 6px;
+    margin-bottom: 8px;
+}
+p.lead {
+    font-size: 11pt;
+    color: #333333;
+}
+ul, ol {
+    margin-top: 4px;
+    margin-bottom: 10px;
+}
+li {
+    margin-bottom: 3px;
+}
+pre {
+    background-color: #f4f6f8;
+    border: 1px solid #ccd6df;
+    padding: 7px;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    color: #1f2933;
+}
+code {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    background-color: #f2f4f6;
+    color: #102a43;
+}
+a {
+    color: #0b5ea8;
+}
+table.grid {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 14px;
+}
+table.grid th {
+    background-color: #e8f1f8;
+    border: 1px solid #b8cbd9;
+    text-align: left;
+    padding: 4px 6px;
+    color: #123b56;
+}
+table.grid td {
+    border: 1px solid #cfdae2;
+    padding: 4px 6px;
+    vertical-align: top;
+}
+table.nav {
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 8px;
+    border-top: 1px solid #d6e6f2;
+    border-bottom: 1px solid #d6e6f2;
+}
+table.nav td {
+    font-size: 9pt;
+    padding: 4px;
+}
+.banner {
+    font-size: 9pt;
+    color: #145a86;
+    border-bottom: 2px solid #145a86;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+}
+.figure {
+    margin: 10px 0 16px 0;
+    padding: 8px;
+    border: 1px solid #d0dbe3;
+    background-color: #fafcfd;
+}
+.caption {
+    font-size: 9pt;
+    color: #555555;
+    margin-top: 4px;
+}
+.note {
+    background-color: #fff8e1;
+    border: 1px solid #e6c96b;
+    padding: 8px;
+    margin: 10px 0;
+}
+.footer {
+    margin-top: 24px;
+    border-top: 1px solid #d6e6f2;
+    padding-top: 6px;
+    font-size: 8.5pt;
+    color: #666666;
+}
+table.toc td {
+    padding: 3px 6px;
+    vertical-align: top;
+    border-bottom: 1px dotted #d0dbe3;
+}
+
+</style>
+<link rel="stylesheet" type="text/css" href="style.css">
+</head>
+<body>
+<div class="banner"><img src="img/logo.png" width="24" height="24" alt=""> <strong>DEVSimPy 6.0</strong> &mdash; Guide utilisateur DEVSimPy</div><table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="toc.html">&#8592; Précédent: Sommaire</a></td><td align="center"><a href="toc.html">Sommaire</a></td><td align="right"><a href="Installation.html">Suivant: Installation &#8594;</a></td></tr></table>
+<h1><font color="#145A86">Introduction à DEVSimPy</font></h1>
+<p class="lead">DEVSimPy (<em>Discrete Event System Simulation in Python</em>) est un environnement libre et open source pour concevoir, simuler et analyser des modèles DEVS (<em>Discrete Event System Specification</em>) grâce à une interface graphique.</p>
+
+<h2><font color="#145A86">Qu'est-ce que DEVS ?</font></h2>
+<p><strong>DEVS</strong> (Discrete Event System Specification) est un formalisme de modélisation et de simulation introduit par Bernard P. Zeigler. Un système à événements discrets change d'état à des instants discrets ; DEVS est donc particulièrement adapté aux lignes de production, aux réseaux de transport, aux réseaux informatiques et de communication, aux parcours de soins ou encore à la logistique.</p>
+<p>Un modèle DEVS est construit à partir de deux types de modèles complémentaires :</p>
+<ul>
+<li>Les <strong>modèles atomiques</strong> décrivent le comportement : variables d'état, transitions internes et externes, fonction de sortie et avancement dans le temps.</li>
+<li>Les <strong>modèles couplés</strong> décrivent la structure : sous-modèles et connexions entre leurs ports d'entrée et de sortie.</li>
+</ul>
+<p>Grâce à une sémantique mathématique précise, un modèle DEVS peut être simulé automatiquement par un simulateur DEVS et réutilisé dans d'autres outils compatibles.</p>
+
+<h2><font color="#145A86">Ce qu'apporte DEVSimPy</font></h2>
+<p>DEVSimPy associe la modélisation visuelle aux noyaux de simulation DEVS en Python <strong>PyDEVS</strong>, <strong>PyPDEVS</strong> et <strong>BrokerDEVS</strong>. L'application est écrite en Python avec <a href="https://www.wxpython.org">wxPython</a> et distribuée sous licence GNU GPL v3.</p>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Domaine</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Fonctionnalités</font></th></tr>
+<tr><td>Modélisation visuelle</td><td>Glissez des modèles atomiques et couplés sur les diagrammes, connectez les ports, organisez les schémas et enregistrez-les au format <code>.dsp</code>.</td></tr>
+<tr><td>Gestion des modèles</td><td>Organisez les modèles réutilisables en bibliothèques, importez des modèles Python/PyDEVS, éditez le code et consultez les propriétés.</td></tr>
+<tr><td>Simulation</td><td>Configurez une date de fin ou une durée illimitée, choisissez un noyau et une stratégie, lancez, suspendez, reprenez et journalisez les simulations.</td></tr>
+<tr><td>Analyse</td><td>Tracez et exportez les résultats, inspectez les données produites et utilisez des plugins d'analyse (machines à états, traces, etc.).</td></tr>
+<tr><td>Ligne de commande</td><td>Utilisez <code>devsimpy-nogui.py</code> pour les simulations par lots, l'inspection de modèles, l'export autonome et la génération par IA.</td></tr>
+<tr><td>Assistance par IA</td><td>Générez ou modifiez des modèles DEVS Python avec ChatGPT, Ollama ou LM Studio, depuis l'éditeur graphique ou la ligne de commande.</td></tr>
+<tr><td>Interopérabilité</td><td>Exportez vers des paquets autonomes, des serveurs REST, XML/JSON/JavaScript, des workflows multi-agents YAML et des flux Kafka.</td></tr>
+</table>
+
+<h2><font color="#145A86">À qui s'adresse ce guide ?</font></h2>
+<p>Ce guide s'adresse aux étudiants, enseignants, chercheurs et ingénieurs qui souhaitent construire et simuler des modèles DEVS avec DEVSimPy. Aucune connaissance préalable de DEVS n'est requise, même si des bases de Python facilitent l'édition du code des modèles.</p>
+
+<h2><font color="#145A86">Organisation du guide</font></h2>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Si vous voulez...</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Commencez par...</font></th></tr>
+<tr><td>Installer DEVSimPy et lancer une première simulation</td><td><a href="Installation.html">Installation</a>, puis <a href="QuickStart.html">Démarrage rapide</a></td></tr>
+<tr><td>Découvrir l'interface et les menus</td><td><a href="Interface.html">Fenêtre principale et interface</a></td></tr>
+<tr><td>Créer ou modifier des modèles DEVS</td><td><a href="Modeling.html">Construire des modèles DEVS</a> et <a href="ModelCode.html">Écrire le code d'un modèle</a></td></tr>
+<tr><td>Lancer et analyser des simulations</td><td><a href="Simulation.html">Exécuter des simulations</a></td></tr>
+<tr><td>Automatiser des simulations ou générer des modèles par IA</td><td><a href="CommandLine.html">Ligne de commande</a> et <a href="AIAssistant.html">Assistant IA</a></td></tr>
+<tr><td>Partager des modèles ou les connecter à d'autres outils</td><td><a href="ExportInterop.html">Export, import et interopérabilité</a></td></tr>
+<tr><td>Régler l'application ou résoudre un problème</td><td><a href="Preferences.html">Préférences</a>, <a href="LibrariesPlugins.html">Bibliothèques et plugins</a>, <a href="FAQ.html">FAQ</a></td></tr>
+</table>
+
+<table width="100%" border="1" bgcolor="#FFF8E1" cellpadding="6" cellspacing="0"><tr><td><strong>Remarque :</strong> les captures d'écran de ce guide proviennent de l'interface anglaise de DEVSimPy 6.0. Les libellés correspondants de l'interface française sont indiqués dans le texte (par exemple <em>Fichier &gt; Ouvrir</em> pour <em>File &gt; Open</em>).</td></tr></table>
+
+<h2><font color="#145A86">Ressources du projet</font></h2>
+<ul>
+<li>Code source et suivi des anomalies : <a href="https://github.com/capocchi/DEVSimPy">github.com/capocchi/DEVSimPy</a></li>
+<li>Paquet PyPI : <a href="https://pypi.org/project/devsimpy/">pypi.org/project/devsimpy</a></li>
+<li>Site de l'auteur : <a href="https://capocchi-l.universita.corsica/">capocchi-l.universita.corsica</a></li>
+<li>Projets associés : DEVSimPy-mob (extensions multi-agents) et DEVSimPy-rest (API REST pour la simulation distante).</li>
+</ul>
+<table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="toc.html">&#8592; Précédent: Sommaire</a></td><td align="center"><a href="toc.html">Sommaire</a></td><td align="right"><a href="Installation.html">Suivant: Installation &#8594;</a></td></tr></table>
+<br><hr><font size="2" color="#666666">Guide utilisateur DEVSimPy 6.0. Généré à partir des sources HTML de devsimpy/doc/html/fr.</font>
+</body>
+</html>

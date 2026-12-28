@@ -1,0 +1,177 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Démarrage rapide - Guide utilisateur DEVSimPy - DEVSimPy</title>
+<style type="text/css">
+/* DEVSimPy HTML Help - compatible with wx.html.HtmlWindow */
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10pt;
+    color: #222222;
+    background-color: #ffffff;
+    margin: 12px;
+}
+h1 {
+    font-size: 20pt;
+    color: #145a86;
+    border-bottom: 2px solid #d6e6f2;
+    padding-bottom: 4px;
+    margin-top: 4px;
+}
+h2 {
+    font-size: 14pt;
+    color: #145a86;
+    margin-top: 22px;
+    margin-bottom: 6px;
+}
+h3 {
+    font-size: 11.5pt;
+    color: #333333;
+    margin-top: 14px;
+    margin-bottom: 4px;
+}
+p {
+    margin-top: 6px;
+    margin-bottom: 8px;
+}
+p.lead {
+    font-size: 11pt;
+    color: #333333;
+}
+ul, ol {
+    margin-top: 4px;
+    margin-bottom: 10px;
+}
+li {
+    margin-bottom: 3px;
+}
+pre {
+    background-color: #f4f6f8;
+    border: 1px solid #ccd6df;
+    padding: 7px;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    color: #1f2933;
+}
+code {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    background-color: #f2f4f6;
+    color: #102a43;
+}
+a {
+    color: #0b5ea8;
+}
+table.grid {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 14px;
+}
+table.grid th {
+    background-color: #e8f1f8;
+    border: 1px solid #b8cbd9;
+    text-align: left;
+    padding: 4px 6px;
+    color: #123b56;
+}
+table.grid td {
+    border: 1px solid #cfdae2;
+    padding: 4px 6px;
+    vertical-align: top;
+}
+table.nav {
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 8px;
+    border-top: 1px solid #d6e6f2;
+    border-bottom: 1px solid #d6e6f2;
+}
+table.nav td {
+    font-size: 9pt;
+    padding: 4px;
+}
+.banner {
+    font-size: 9pt;
+    color: #145a86;
+    border-bottom: 2px solid #145a86;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+}
+.figure {
+    margin: 10px 0 16px 0;
+    padding: 8px;
+    border: 1px solid #d0dbe3;
+    background-color: #fafcfd;
+}
+.caption {
+    font-size: 9pt;
+    color: #555555;
+    margin-top: 4px;
+}
+.note {
+    background-color: #fff8e1;
+    border: 1px solid #e6c96b;
+    padding: 8px;
+    margin: 10px 0;
+}
+.footer {
+    margin-top: 24px;
+    border-top: 1px solid #d6e6f2;
+    padding-top: 6px;
+    font-size: 8.5pt;
+    color: #666666;
+}
+table.toc td {
+    padding: 3px 6px;
+    vertical-align: top;
+    border-bottom: 1px dotted #d0dbe3;
+}
+
+</style>
+<link rel="stylesheet" type="text/css" href="style.css">
+</head>
+<body>
+<div class="banner"><img src="img/logo.png" width="24" height="24" alt=""> <strong>DEVSimPy 6.0</strong> &mdash; Guide utilisateur DEVSimPy</div><table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Installation.html">&#8592; Précédent: Installation</a></td><td align="center"><a href="toc.html">Sommaire</a></td><td align="right"><a href="Interface.html">Suivant: Fenêtre principale et interface &#8594;</a></td></tr></table>
+<h1><font color="#145A86">Démarrage rapide</font></h1>
+<p class="lead">Ce court tutoriel présente le lancement de DEVSimPy, l'ouverture du modèle d'exemple fourni, l'exécution d'une simulation et l'inspection du résultat.</p>
+
+<h2><font color="#145A86">1. Lancer DEVSimPy</font></h2>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>devsimpy</pre></td></tr></table>
+<p>ou, depuis un dépôt de sources :</p>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>python devsimpy.py</pre></td></tr></table>
+<p>La fenêtre principale s'ouvre avec le panneau <em>Libraries</em> (Librairies) à gauche et un onglet vide <em>Diagram0</em>. Vous pouvez aussi ouvrir directement un modèle en ligne de commande :</p>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>python devsimpy.py examples/model0/model0.dsp 10</pre></td></tr></table>
+
+<h2><font color="#145A86">2. Ouvrir un modèle d'exemple</font></h2>
+<p>Utilisez <strong>Fichier &gt; Ouvrir</strong> (<code>Ctrl+O</code>) et choisissez <code>examples/model0/model0.dsp</code>, ou exécutez la commande ci-dessus. Un onglet nommé <code>model0</code> apparaît à côté de <code>Diagram0</code>.</p>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/main_interface.png" width="760" alt="Fenêtre principale de DEVSimPy avec model0 ouvert"><br><font size="2" color="#555555">La fenêtre principale de DEVSimPy avec le modèle couplé <code>model0</code> ouvert. Les panneaux Libraries, Properties et Simulation partagent le dock de gauche, tandis que les diagrammes s'ouvrent dans des onglets à droite.</font></td></tr></table>
+<p>L'exemple contient un modèle atomique <code>RandomGenerator</code> connecté à un collecteur <code>To_Disk</code>.</p>
+
+<h2><font color="#145A86">3. Inspecter le modèle</font></h2>
+<p>Double-cliquez sur <code>RandomGenerator_1</code> pour ouvrir sa boîte de propriétés. Le tableau supérieur liste les attributs visuels et de simulation ; la zone inférieure affiche la documentation du modèle.</p>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/model_properties.png" width="360" alt="Boîte de propriétés de RandomGenerator_1"><br><font size="2" color="#555555">La boîte de propriétés d'un modèle atomique. Modifiez une valeur dans la colonne <em>Value</em> pour changer des paramètres comme <code>minStep</code>, <code>maxStep</code> ou <code>maxValue</code>.</font></td></tr></table>
+
+<h2><font color="#145A86">4. Valider et simuler</font></h2>
+<p>Avant de simuler, appuyez sur <code>F4</code> ou choisissez <strong>Diagramme &gt; Débogueur</strong> pour valider la structure DEVS. Appuyez ensuite sur <code>F5</code> ou choisissez <strong>Diagramme &gt; Simuler</strong>.</p>
+<p>Dans la fenêtre du simulateur, conservez la date finale <code>10.0</code> et cliquez sur <strong>Run</strong>. La barre de progression se remplit et la barre d'état indique <em>Completed!</em>.</p>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/simulator_completed.png" width="640" alt="Simulation terminée avec succès"><br><font size="2" color="#555555">Le gestionnaire de simulation après une exécution réussie. <strong>Suspend</strong>, <strong>Stop</strong> et <strong>Log</strong> contrôlent les simulations longues et les diagnostics.</font></td></tr></table>
+<p>Dans cet exemple, le collecteur écrit les données dans le répertoire de sortie. Les résultats, journaux et fichiers temporaires dépendent du répertoire <strong>Output</strong> défini dans <strong>Options &gt; Préférences &gt; Général</strong>.</p>
+
+<h2><font color="#145A86">5. Essayer la ligne de commande</font></h2>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>python devsimpy-nogui.py examples/model0/model0.dsp 10
+python devsimpy-nogui.py examples/model0/model0.dsp 10 -with_progress
+python devsimpy-nogui.py examples/model0/model0.dsp -blockslist</pre></td></tr></table>
+<p>Consultez <a href="CommandLine.html">Ligne de commande</a> pour toutes les options.</p>
+
+<h2><font color="#145A86">Étapes suivantes</font></h2>
+<ul>
+<li>Découvrir l'interface dans <a href="Interface.html">Fenêtre principale et interface</a>.</li>
+<li>Créer vos propres modèles atomiques et couplés dans <a href="Modeling.html">Construire des modèles DEVS</a>.</li>
+<li>Découvrir l'assistant IA dans <a href="AIAssistant.html">Assistant IA</a>.</li>
+</ul>
+<table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Installation.html">&#8592; Précédent: Installation</a></td><td align="center"><a href="toc.html">Sommaire</a></td><td align="right"><a href="Interface.html">Suivant: Fenêtre principale et interface &#8594;</a></td></tr></table>
+<br><hr><font size="2" color="#666666">Guide utilisateur DEVSimPy 6.0. Généré à partir des sources HTML de devsimpy/doc/html/fr.</font>
+</body>
+</html>

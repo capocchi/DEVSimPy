@@ -1,0 +1,102 @@
+﻿<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML//EN">
+<HTML>
+<HEAD>
+<meta name="GENERATOR" content="DEVSimPy documentation builder">
+<!-- Sitemap 1.0 -->
+</HEAD><BODY>
+<OBJECT type="text/site properties">
+	<param name="ImageType" value="Folder">
+</OBJECT>
+<UL>
+	<LI> <OBJECT type="text/sitemap">
+		<param name="Name" value="Sommaire">
+		<param name="Local" value="html\toc.html">
+		</OBJECT>
+	<LI> <OBJECT type="text/sitemap">
+		<param name="Name" value="Prise en main">
+		<param name="Local" value="html\Introduction.html">
+		</OBJECT>
+	<UL>
+		<LI> <OBJECT type="text/sitemap">
+			<param name="Name" value="Introduction">
+			<param name="Local" value="html\Introduction.html">
+			</OBJECT>
+		<LI> <OBJECT type="text/sitemap">
+			<param name="Name" value="Installation">
+			<param name="Local" value="html\Installation.html">
+			</OBJECT>
+		<LI> <OBJECT type="text/sitemap">
+			<param name="Name" value="Démarrage rapide">
+			<param name="Local" value="html\QuickStart.html">
+			</OBJECT>
+		<LI> <OBJECT type="text/sitemap">
+			<param name="Name" value="Fenêtre principale et interface">
+			<param name="Local" value="html\Interface.html">
+			</OBJECT>
+	</UL>
+	<LI> <OBJECT type="text/sitemap">
+		<param name="Name" value="Modélisation">
+		<param name="Local" value="html\Modeling.html">
+		</OBJECT>
+	<UL>
+		<LI> <OBJECT type="text/sitemap">
+			<param name="Name" value="Construire des modèles DEVS">
+			<param name="Local" value="html\Modeling.html">
+			</OBJECT>
+		<LI> <OBJECT type="text/sitemap">
+			<param name="Name" value="Écrire le code d&#x27;un modèle">
+			<param name="Local" value="html\ModelCode.html">
+			</OBJECT>
+		<LI> <OBJECT type="text/sitemap">
+			<param name="Name" value="Bibliothèques et plugins">
+			<param name="Local" value="html\LibrariesPlugins.html">
+			</OBJECT>
+	</UL>
+	<LI> <OBJECT type="text/sitemap">
+		<param name="Name" value="Simulation">
+		<param name="Local" value="html\Simulation.html">
+		</OBJECT>
+	<UL>
+		<LI> <OBJECT type="text/sitemap">
+			<param name="Name" value="Exécuter des simulations">
+			<param name="Local" value="html\Simulation.html">
+			</OBJECT>
+		<LI> <OBJECT type="text/sitemap">
+			<param name="Name" value="Export, import et interopérabilité">
+			<param name="Local" value="html\ExportInterop.html">
+			</OBJECT>
+	</UL>
+	<LI> <OBJECT type="text/sitemap">
+		<param name="Name" value="CLI et IA">
+		<param name="Local" value="html\CommandLine.html">
+		</OBJECT>
+	<UL>
+		<LI> <OBJECT type="text/sitemap">
+			<param name="Name" value="Ligne de commande (devsimpy-nogui)">
+			<param name="Local" value="html\CommandLine.html">
+			</OBJECT>
+		<LI> <OBJECT type="text/sitemap">
+			<param name="Name" value="Assistant IA">
+			<param name="Local" value="html\AIAssistant.html">
+			</OBJECT>
+	</UL>
+	<LI> <OBJECT type="text/sitemap">
+		<param name="Name" value="Référence">
+		<param name="Local" value="html\Preferences.html">
+		</OBJECT>
+	<UL>
+		<LI> <OBJECT type="text/sitemap">
+			<param name="Name" value="Préférences et personnalisation">
+			<param name="Local" value="html\Preferences.html">
+			</OBJECT>
+		<LI> <OBJECT type="text/sitemap">
+			<param name="Name" value="Développement et architecture">
+			<param name="Local" value="html\Developer.html">
+			</OBJECT>
+		<LI> <OBJECT type="text/sitemap">
+			<param name="Name" value="FAQ et dépannage">
+			<param name="Local" value="html\FAQ.html">
+			</OBJECT>
+	</UL>
+</UL>
+</BODY></HTML>

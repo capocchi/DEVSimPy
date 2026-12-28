@@ -1,0 +1,223 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Main Window &amp; Interface - DEVSimPy User Guide - DEVSimPy</title>
+<style type="text/css">
+/* DEVSimPy HTML Help - compatible with wx.html.HtmlWindow */
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10pt;
+    color: #222222;
+    background-color: #ffffff;
+    margin: 12px;
+}
+h1 {
+    font-size: 20pt;
+    color: #145a86;
+    border-bottom: 2px solid #d6e6f2;
+    padding-bottom: 4px;
+    margin-top: 4px;
+}
+h2 {
+    font-size: 14pt;
+    color: #145a86;
+    margin-top: 22px;
+    margin-bottom: 6px;
+}
+h3 {
+    font-size: 11.5pt;
+    color: #333333;
+    margin-top: 14px;
+    margin-bottom: 4px;
+}
+p {
+    margin-top: 6px;
+    margin-bottom: 8px;
+}
+p.lead {
+    font-size: 11pt;
+    color: #333333;
+}
+ul, ol {
+    margin-top: 4px;
+    margin-bottom: 10px;
+}
+li {
+    margin-bottom: 3px;
+}
+pre {
+    background-color: #f4f6f8;
+    border: 1px solid #ccd6df;
+    padding: 7px;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    color: #1f2933;
+}
+code {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    background-color: #f2f4f6;
+    color: #102a43;
+}
+a {
+    color: #0b5ea8;
+}
+table.grid {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 14px;
+}
+table.grid th {
+    background-color: #e8f1f8;
+    border: 1px solid #b8cbd9;
+    text-align: left;
+    padding: 4px 6px;
+    color: #123b56;
+}
+table.grid td {
+    border: 1px solid #cfdae2;
+    padding: 4px 6px;
+    vertical-align: top;
+}
+table.nav {
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 8px;
+    border-top: 1px solid #d6e6f2;
+    border-bottom: 1px solid #d6e6f2;
+}
+table.nav td {
+    font-size: 9pt;
+    padding: 4px;
+}
+.banner {
+    font-size: 9pt;
+    color: #145a86;
+    border-bottom: 2px solid #145a86;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+}
+.figure {
+    margin: 10px 0 16px 0;
+    padding: 8px;
+    border: 1px solid #d0dbe3;
+    background-color: #fafcfd;
+}
+.caption {
+    font-size: 9pt;
+    color: #555555;
+    margin-top: 4px;
+}
+.note {
+    background-color: #fff8e1;
+    border: 1px solid #e6c96b;
+    padding: 8px;
+    margin: 10px 0;
+}
+.footer {
+    margin-top: 24px;
+    border-top: 1px solid #d6e6f2;
+    padding-top: 6px;
+    font-size: 8.5pt;
+    color: #666666;
+}
+table.toc td {
+    padding: 3px 6px;
+    vertical-align: top;
+    border-bottom: 1px dotted #d0dbe3;
+}
+
+</style>
+<link rel="stylesheet" type="text/css" href="style.css">
+</head>
+<body>
+<div class="banner"><img src="img/logo.png" width="24" height="24" alt=""> <strong>DEVSimPy 6.0</strong> &mdash; DEVSimPy User Guide</div><table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="QuickStart.html">&#8592; Previous: Quick Start</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="Modeling.html">Next: Building DEVS Models &#8594;</a></td></tr></table>
+<h1><font color="#145A86">Main Window &amp; Interface</font></h1>
+<p class="lead">The DEVSimPy window combines a docking area for libraries and properties, a tabbed diagram workspace, a simulation manager and a Python shell.</p>
+
+<h2><font color="#145A86">Layout at a glance</font></h2>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/main_interface.png" width="760" alt="DEVSimPy main window"><br><font size="2" color="#555555">Main window: menu bar and toolbar at the top, <strong>Control</strong> dock on the left, diagram tabs on the right, and a status bar at the bottom.</font></td></tr></table>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Area</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Purpose</font></th></tr>
+<tr><td>Menu bar</td><td>File, Edit, Diagram, Show, Perspectives, Options and Help menus.</td></tr>
+<tr><td>Toolbar</td><td>One-click access to file operations, undo/redo, zoom, validation, simulation, connection styles, abstraction level and a built-in toolbar guide.</td></tr>
+<tr><td>Control dock</td><td>Contains the <strong>Libraries</strong>, <strong>Properties</strong> and <strong>Simulation</strong> tabs. Use <strong>Show &gt; Control</strong> to toggle each one.</td></tr>
+<tr><td>Diagram workspace</td><td>Tabbed canvases (<em>Diagram0</em>, <em>model0</em>, ...). Each tab is a DEVS diagram that can be saved, detached, renamed or closed.</td></tr>
+<tr><td>Shell / Editor</td><td>Python console and built-in code editor, enabled from the <strong>Show</strong> menu.</td></tr>
+<tr><td>Status bar</td><td>Shows loading/save messages, the current file path and simulation/activity indicators.</td></tr>
+</table>
+
+<h2><font color="#145A86">Menus</font></h2>
+<h3><font color="#145A86">File</font></h3>
+<ul>
+<li><strong>Open</strong> (<code>Ctrl+O</code>) — load a <code>.dsp</code> or YAML diagram. <strong>Recent files</strong> lists recently opened models.</li>
+<li><strong>Save</strong> (<code>Ctrl+S</code>) / <strong>SaveAs</strong> — save the active diagram.</li>
+<li><strong>Export</strong> — <em>To REST Server</em> (DEVSimPy-rest) and <em>To Standalone</em> (portable no-GUI simulation package).</li>
+<li><strong>Import XML SES file</strong> — import a System Entity Structure specification from a Python SES editor.</li>
+<li><strong>Preview</strong>, <strong>Print</strong>, <strong>ScreenShot</strong> — preview, print or capture the current diagram.</li>
+<li><strong>Quit</strong> (<code>Ctrl+Q</code>).</li>
+</ul>
+<h3><font color="#145A86">Edit</font></h3>
+<p><strong>Undo</strong> (<code>Ctrl+Z</code>) and <strong>Redo</strong> (<code>Ctrl+Y</code>) for diagram operations. The history depth is configurable in Preferences.</p>
+<h3><font color="#145A86">Diagram</font></h3>
+<ul>
+<li><strong>New</strong>, <strong>Rename</strong>, <strong>Detach</strong> (open the tab in its own frame), <strong>Zoom</strong>, <strong>UnZoom</strong>, <strong>AnnuleZoom</strong>.</li>
+<li><strong>Debugger</strong> (<code>F4</code>) validates the DEVS master model before simulation.</li>
+<li><strong>Simulate</strong> (<code>F5</code>) opens the simulation manager.</li>
+<li><strong>Simulation &gt; Restore / Delete</strong> resumes or removes suspended-simulation snapshots.</li>
+<li><strong>Add constants</strong> loads global constant parameters for the diagram.</li>
+<li><strong>Priority</strong> (<code>F3</code>) sets the selection order of a coupled model (PyDEVS).</li>
+<li><strong>Information</strong> reports model/connection counts; <strong>Clear</strong> empties the diagram; <strong>Close</strong> (<code>Ctrl+D</code>) closes the tab.</li>
+</ul>
+<h3><font color="#145A86">Show</font></h3>
+<p>Toggle the <strong>Control</strong> panels (Simulation, Properties, Libraries), the <strong>Shell</strong>, the <strong>Tools Bar</strong> and the <strong>Editor</strong>.</p>
+<h3><font color="#145A86">Perspectives</font></h3>
+<p>Save and restore named layouts of the docking panels, or delete all perspectives. This is useful when switching between modelling and simulation-focused workspaces.</p>
+<h3><font color="#145A86">Options</font></h3>
+<ul>
+<li><strong>Languages &gt; French / English</strong> — switches the interface language (restart required).</li>
+<li><strong>Profile</strong> — lists profiling files generated by simulations and lets you delete them.</li>
+<li><strong>Preferences</strong> — opens the Preferences Manager (see <a href="Preferences.html">Preferences</a>).</li>
+<li><strong>Dark mode</strong> — toggles the dark theme.</li>
+</ul>
+<h3><font color="#145A86">Help</font></h3>
+<ul>
+<li><strong>DEVSimPy Help</strong> (<code>F1</code>) opens this documentation in the current interface language.</li>
+<li><strong>DEVSimPy API</strong> (<code>F2</code>) opens the API documentation.</li>
+<li><strong>Update</strong> — update pip dependencies, update DEVSimPy from a Git archive (zip) or from the Git repository (pull).</li>
+<li><strong>About DEVSimPy</strong> and <strong>Contact the Author</strong>.</li>
+</ul>
+
+<h2><font color="#145A86">Toolbar</font></h2>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Group</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Buttons</font></th></tr>
+<tr><td>File</td><td>New, Open, Save, SaveAs, Print preview</td></tr>
+<tr><td>Editing</td><td>Undo, Redo</td></tr>
+<tr><td>View</td><td>Zoom in, Zoom out, Reset zoom (100%)</td></tr>
+<tr><td>DEVS tools</td><td>Debugger (F4), Priority (F3), Plugins, Simulate (F5)</td></tr>
+<tr><td>Connections</td><td>Direct, Square, Linear and Curve connection styles</td></tr>
+<tr><td>Abstraction</td><td>Level spinner (0–20), Downward and Upward abstraction managers</td></tr>
+<tr><td>Help</td><td>Toolbar help button shows a guide to every button and shortcut</td></tr>
+<tr><td>Model generation</td><td>Green <strong>+ New Model</strong> button opens the Model Generator wizard</td></tr>
+</table>
+
+<h2><font color="#145A86">Keyboard shortcuts</font></h2>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Shortcut</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Action</font></th></tr>
+<tr><td><code>Ctrl+N</code> / <code>Ctrl+O</code> / <code>Ctrl+S</code></td><td>New / Open / Save diagram</td></tr>
+<tr><td><code>Ctrl+Z</code> / <code>Ctrl+Y</code></td><td>Undo / Redo</td></tr>
+<tr><td><code>Ctrl+C</code> / <code>Ctrl+X</code> / <code>Ctrl+V</code></td><td>Copy / Cut / Paste a model shape</td></tr>
+<tr><td><code>Ctrl+R</code> / <code>Ctrl+L</code></td><td>Rotate a shape right / left</td></tr>
+<tr><td><code>Ctrl+D</code></td><td>Close the active diagram tab</td></tr>
+<tr><td><code>F3</code> / <code>F4</code> / <code>F5</code></td><td>Priority / Debugger / Simulate</td></tr>
+<tr><td><code>F1</code> / <code>F2</code></td><td>User guide / API help</td></tr>
+</table>
+
+<h2><font color="#145A86">Dark mode and languages</font></h2>
+<p>Use <strong>Options &gt; Dark mode</strong> or <strong>Preferences &gt; General &gt; Enable dark mode</strong> to switch the theme. The interface can be displayed in English or French from <strong>Options &gt; Languages</strong>; DEVSimPy asks to restart to apply the change.</p>
+<table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="QuickStart.html">&#8592; Previous: Quick Start</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="Modeling.html">Next: Building DEVS Models &#8594;</a></td></tr></table>
+<br><hr><font size="2" color="#666666">DEVSimPy 6.0 User Guide. Generated from HTML sources in devsimpy/doc/html/en.</font>
+</body>
+</html>

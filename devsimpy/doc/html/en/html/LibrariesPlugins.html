@@ -1,0 +1,182 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Libraries &amp; Plugins - DEVSimPy User Guide - DEVSimPy</title>
+<style type="text/css">
+/* DEVSimPy HTML Help - compatible with wx.html.HtmlWindow */
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10pt;
+    color: #222222;
+    background-color: #ffffff;
+    margin: 12px;
+}
+h1 {
+    font-size: 20pt;
+    color: #145a86;
+    border-bottom: 2px solid #d6e6f2;
+    padding-bottom: 4px;
+    margin-top: 4px;
+}
+h2 {
+    font-size: 14pt;
+    color: #145a86;
+    margin-top: 22px;
+    margin-bottom: 6px;
+}
+h3 {
+    font-size: 11.5pt;
+    color: #333333;
+    margin-top: 14px;
+    margin-bottom: 4px;
+}
+p {
+    margin-top: 6px;
+    margin-bottom: 8px;
+}
+p.lead {
+    font-size: 11pt;
+    color: #333333;
+}
+ul, ol {
+    margin-top: 4px;
+    margin-bottom: 10px;
+}
+li {
+    margin-bottom: 3px;
+}
+pre {
+    background-color: #f4f6f8;
+    border: 1px solid #ccd6df;
+    padding: 7px;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    color: #1f2933;
+}
+code {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    background-color: #f2f4f6;
+    color: #102a43;
+}
+a {
+    color: #0b5ea8;
+}
+table.grid {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 14px;
+}
+table.grid th {
+    background-color: #e8f1f8;
+    border: 1px solid #b8cbd9;
+    text-align: left;
+    padding: 4px 6px;
+    color: #123b56;
+}
+table.grid td {
+    border: 1px solid #cfdae2;
+    padding: 4px 6px;
+    vertical-align: top;
+}
+table.nav {
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 8px;
+    border-top: 1px solid #d6e6f2;
+    border-bottom: 1px solid #d6e6f2;
+}
+table.nav td {
+    font-size: 9pt;
+    padding: 4px;
+}
+.banner {
+    font-size: 9pt;
+    color: #145a86;
+    border-bottom: 2px solid #145a86;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+}
+.figure {
+    margin: 10px 0 16px 0;
+    padding: 8px;
+    border: 1px solid #d0dbe3;
+    background-color: #fafcfd;
+}
+.caption {
+    font-size: 9pt;
+    color: #555555;
+    margin-top: 4px;
+}
+.note {
+    background-color: #fff8e1;
+    border: 1px solid #e6c96b;
+    padding: 8px;
+    margin: 10px 0;
+}
+.footer {
+    margin-top: 24px;
+    border-top: 1px solid #d6e6f2;
+    padding-top: 6px;
+    font-size: 8.5pt;
+    color: #666666;
+}
+table.toc td {
+    padding: 3px 6px;
+    vertical-align: top;
+    border-bottom: 1px dotted #d0dbe3;
+}
+
+</style>
+<link rel="stylesheet" type="text/css" href="style.css">
+</head>
+<body>
+<div class="banner"><img src="img/logo.png" width="24" height="24" alt=""> <strong>DEVSimPy 6.0</strong> &mdash; DEVSimPy User Guide</div><table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="ExportInterop.html">&#8592; Previous: Export, Import &amp; Interoperability</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="Preferences.html">Next: Preferences &amp; Customization &#8594;</a></td></tr></table>
+<h1><font color="#145A86">Libraries &amp; Plugins</font></h1>
+<p class="lead">Libraries hold reusable DEVS models; plugins extend the application with new menus, panels, analysis tools and behaviours.</p>
+
+<h2><font color="#145A86">Model libraries</font></h2>
+<p>Library directories are listed in the <strong>Libraries</strong> panel. The directory root is configured in <strong>Preferences &gt; General &gt; Libraries</strong>. The bundled <code>Domain</code> library is organised in folders:</p>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Folder</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Content</font></th></tr>
+<tr><td><code>Basic</code></td><td>Basic atomic/coupled blocks and ports (<code>Atomic</code>, <code>Coupled</code>, <code>IPort</code>, <code>OPort</code>, <code>Object</code>).</td></tr>
+<tr><td><code>Collector</code></td><td>Collectors such as <code>To_Stdout</code>, <code>MessagesCollector</code>, <code>To_Disk</code> and <code>QuickScope</code>.</td></tr>
+<tr><td><code>Generator</code></td><td>Sources including <code>RandomGenerator</code>, <code>FileGenerator</code>, <code>XMLGenerator</code> and <code>Generator</code>.</td></tr>
+<tr><td><code>FSM</code></td><td>Finite-state-machine models and components.</td></tr>
+<tr><td><code>Web</code></td><td>Web generator/collector models and <code>.amd</code> archives.</td></tr>
+</table>
+<h3><font color="#145A86">Managing libraries and models</font></h3>
+<ul>
+<li><strong>New/Import</strong> creates a library or imports an existing one.</li>
+<li><strong>Add &gt; Model / Sub-directory</strong> adds entries to a library.</li>
+<li><strong>Update</strong> regenerates archives after code changes; <strong>Reload</strong> refreshes the tree.</li>
+<li><strong>Documentation</strong> displays the documentation attached to a library or model (from docstrings and model descriptions).</li>
+<li><strong>Edit</strong> opens the model Python module in the built-in or external editor.</li>
+<li><strong>Rename</strong>, <strong>Export</strong>, <strong>Delete</strong> and <strong>Help</strong> complete the library context menu.</li>
+</ul>
+
+<h2><font color="#145A86">Plugins</font></h2>
+<p>DEVSimPy plugins are Python files stored in the plugins directory configured in <strong>Preferences &gt; General &gt; Plugins</strong>. Manage them in <strong>Preferences &gt; Plugins</strong> or through <strong>Options &gt; Preferences &gt; Plugins</strong> and the Plugins toolbar button.</p>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/prefs_plugins.png" width="640" alt="Plugins preferences tab"><br><font size="2" color="#555555">The Plugins tab lists available plugin files with checkboxes. Select or deselect plugins, add new files, delete or refresh, and read the description below.</font></td></tr></table>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Control</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Action</font></th></tr>
+<tr><td>Checkbox</td><td>Enable or disable the plugin for the next session.</td></tr>
+<tr><td>Select All / Deselect All</td><td>Bulk enable or disable all plugins.</td></tr>
+<tr><td>Add</td><td>Copy a new Python plugin file into the plugins directory.</td></tr>
+<tr><td>Delete</td><td>Remove the selected plugin file (with confirmation).</td></tr>
+<tr><td>Refresh</td><td>Rescan the plugins directory and update the list.</td></tr>
+<tr><td>Properties</td><td>Show metadata/description for the selected plugin.</td></tr>
+</table>
+<p>Bundled or typical plugins include state machine analysis, trace analysis, state trajectory, activity tracking, SES generator, blink and verbose helpers. Available plugins depend on the files installed in your plugins directory.</p>
+
+<h2><font color="#145A86">Writing a plugin</font></h2>
+<p>A plugin is a Python module placed in the plugins directory. It can subscribe to DEVSimPy PubSub messages, add menu items or panels, or provide analysis tools. Use the existing plugin files as templates, keep the file self-contained, and test it by enabling it in Preferences and restarting DEVSimPy. Errors in a plugin should be reported in the shell/log so other plugins remain usable.</p>
+
+<h2><font color="#145A86">Model library documentation</font></h2>
+<p>Right-clicking a library or model and choosing <strong>Documentation</strong> opens its documentation page. Model documentation is derived from the model class docstring and its attributes; keep docstrings clear and up to date so the generated documentation remains useful for your team.</p>
+<table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="ExportInterop.html">&#8592; Previous: Export, Import &amp; Interoperability</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="Preferences.html">Next: Preferences &amp; Customization &#8594;</a></td></tr></table>
+<br><hr><font size="2" color="#666666">DEVSimPy 6.0 User Guide. Generated from HTML sources in devsimpy/doc/html/en.</font>
+</body>
+</html>

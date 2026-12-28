@@ -1,0 +1,261 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Command Line (devsimpy-nogui) - DEVSimPy User Guide - DEVSimPy</title>
+<style type="text/css">
+/* DEVSimPy HTML Help - compatible with wx.html.HtmlWindow */
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10pt;
+    color: #222222;
+    background-color: #ffffff;
+    margin: 12px;
+}
+h1 {
+    font-size: 20pt;
+    color: #145a86;
+    border-bottom: 2px solid #d6e6f2;
+    padding-bottom: 4px;
+    margin-top: 4px;
+}
+h2 {
+    font-size: 14pt;
+    color: #145a86;
+    margin-top: 22px;
+    margin-bottom: 6px;
+}
+h3 {
+    font-size: 11.5pt;
+    color: #333333;
+    margin-top: 14px;
+    margin-bottom: 4px;
+}
+p {
+    margin-top: 6px;
+    margin-bottom: 8px;
+}
+p.lead {
+    font-size: 11pt;
+    color: #333333;
+}
+ul, ol {
+    margin-top: 4px;
+    margin-bottom: 10px;
+}
+li {
+    margin-bottom: 3px;
+}
+pre {
+    background-color: #f4f6f8;
+    border: 1px solid #ccd6df;
+    padding: 7px;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    color: #1f2933;
+}
+code {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    background-color: #f2f4f6;
+    color: #102a43;
+}
+a {
+    color: #0b5ea8;
+}
+table.grid {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 14px;
+}
+table.grid th {
+    background-color: #e8f1f8;
+    border: 1px solid #b8cbd9;
+    text-align: left;
+    padding: 4px 6px;
+    color: #123b56;
+}
+table.grid td {
+    border: 1px solid #cfdae2;
+    padding: 4px 6px;
+    vertical-align: top;
+}
+table.nav {
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 8px;
+    border-top: 1px solid #d6e6f2;
+    border-bottom: 1px solid #d6e6f2;
+}
+table.nav td {
+    font-size: 9pt;
+    padding: 4px;
+}
+.banner {
+    font-size: 9pt;
+    color: #145a86;
+    border-bottom: 2px solid #145a86;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+}
+.figure {
+    margin: 10px 0 16px 0;
+    padding: 8px;
+    border: 1px solid #d0dbe3;
+    background-color: #fafcfd;
+}
+.caption {
+    font-size: 9pt;
+    color: #555555;
+    margin-top: 4px;
+}
+.note {
+    background-color: #fff8e1;
+    border: 1px solid #e6c96b;
+    padding: 8px;
+    margin: 10px 0;
+}
+.footer {
+    margin-top: 24px;
+    border-top: 1px solid #d6e6f2;
+    padding-top: 6px;
+    font-size: 8.5pt;
+    color: #666666;
+}
+table.toc td {
+    padding: 3px 6px;
+    vertical-align: top;
+    border-bottom: 1px dotted #d0dbe3;
+}
+
+</style>
+<link rel="stylesheet" type="text/css" href="style.css">
+</head>
+<body>
+<div class="banner"><img src="img/logo.png" width="24" height="24" alt=""> <strong>DEVSimPy 6.0</strong> &mdash; DEVSimPy User Guide</div><table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Simulation.html">&#8592; Previous: Running Simulations</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="AIAssistant.html">Next: AI Assistant &#8594;</a></td></tr></table>
+<h1><font color="#145A86">Command Line (<code>devsimpy-nogui</code>)</font></h1>
+<p class="lead">DEVSimPy includes a full headless command-line tool for simulating models, exporting or inspecting them, and managing or using AI generation. It requires no wxPython import for its core simulation modes.</p>
+
+<h2><font color="#145A86">Invocation</font></h2>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>python devsimpy-nogui.py MODEL_FILE SIMULATION_TIME [options]</pre></td></tr></table>
+<p>The model file can be a <code>.dsp</code> or YAML file. <code>SIMULATION_TIME</code> is expressed in time units; use <code>inf</code> or <code>ntl</code> for no time limit. You can also launch it through the main script:</p>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>python devsimpy.py --nogui MODEL_FILE SIMULATION_TIME [options]</pre></td></tr></table>
+<p>Show the complete built-in help and examples with:</p>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>python devsimpy-nogui.py -h</pre></td></tr></table>
+
+<h2><font color="#145A86">Available modes</font></h2>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Mode</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Syntax</font></th></tr>
+<tr><td>Simulation</td><td><code>devsimpy-nogui.py model.dsp 10</code></td></tr>
+<tr><td>Zip export</td><td><code>devsimpy-nogui.py model.dsp -zip archive.zip</code></td></tr>
+<tr><td>JavaScript export</td><td><code>devsimpy-nogui.py model.dsp -js</code></td></tr>
+<tr><td>JSON export</td><td><code>devsimpy-nogui.py model.dsp -json</code></td></tr>
+<tr><td>Blocks list</td><td><code>devsimpy-nogui.py model.dsp -blockslist</code></td></tr>
+<tr><td>Block parameters</td><td><code>devsimpy-nogui.py model.dsp -blockargs LABEL [-updateblockargs DICT]</code></td></tr>
+<tr><td>Memory diagnostic</td><td><code>devsimpy-nogui.py model.dsp -tracemalloc</code></td></tr>
+<tr><td>AI management</td><td><code>devsimpy-nogui.py -ai_providers</code> (no model file required)</td></tr>
+<tr><td>AI model generation</td><td><code>devsimpy-nogui.py OUTPUT.dsp -ai_create "PROMPT" [options]</code></td></tr>
+<tr><td>AI SES generation</td><td><code>devsimpy-nogui.py OUTPUT.json -ai_create_ses "PROMPT"</code></td></tr>
+</table>
+
+<h2><font color="#145A86">Simulation options</font></h2>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Option</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Description</font></th></tr>
+<tr><td><code>-kernel KERNEL</code></td><td>Simulation kernel: <code>PyDEVS</code> (default), <code>PyPDEVS</code> (parallel) or <code>BrokerDEVS</code> (ms4Me).</td></tr>
+<tr><td><code>-rt</code></td><td>Run in real time; only valid with PyPDEVS simulation or with <code>-zip</code>.</td></tr>
+<tr><td><code>-remote</code></td><td>Remote execution of the simulation.</td></tr>
+<tr><td><code>-name NAME</code></td><td>Simulation name (default: <code>simu</code>).</td></tr>
+<tr><td><code>-with_progress</code></td><td>Print simulation progress on standard output.</td></tr>
+</table>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre># Default PyDEVS simulation
+python devsimpy-nogui.py model.dsp 10
+
+# PyPDEVS in real time
+python devsimpy-nogui.py model.dsp 50 -kernel PyPDEVS -rt
+
+# No time limit with BrokerDEVS
+python devsimpy-nogui.py model.dsp ntl -kernel BrokerDEVS
+
+# Named run with progress output
+python devsimpy-nogui.py model.dsp 10 -name my_run -with_progress</pre></td></tr></table>
+
+<h2><font color="#145A86">Export, conversion and inspection</font></h2>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Option</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Description</font></th></tr>
+<tr><td><code>-zip [ZIP]</code></td><td>Build a standalone archive; the name must end with <code>.zip</code>.</td></tr>
+<tr><td><code>-docker</code></td><td>With <code>-zip</code>: add a Dockerfile that runs the exported model.</td></tr>
+<tr><td><code>-sim_kernel</code></td><td>With <code>-zip</code>: include the simulation kernel in the archive.</td></tr>
+<tr><td><code>-js</code>, <code>--javascript</code></td><td>Generate the JavaScript version of the model.</td></tr>
+<tr><td><code>-json</code></td><td>Print the model as JSON on standard output.</td></tr>
+<tr><td><code>-blockslist</code></td><td>Print labels of the atomic models of the master model (JSON).</td></tr>
+<tr><td><code>-blockargs LABEL</code></td><td>Print the parameters of atomic model <code>LABEL</code> (JSON).</td></tr>
+<tr><td><code>-updateblockargs DICT</code></td><td>With <code>-blockargs</code>: update parameters from a JSON/Python dict.</td></tr>
+<tr><td><code>-tracemalloc</code></td><td>Trace Python memory allocations (diagnostic).</td></tr>
+</table>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre># Standalone package with kernel and Dockerfile
+python devsimpy-nogui.py model.dsp -zip package.zip -sim_kernel -docker
+
+# Inspect atomic blocks and change a parameter
+python devsimpy-nogui.py model.dsp -blockslist
+python devsimpy-nogui.py model.dsp -blockargs my_block
+python devsimpy-nogui.py model.dsp -blockargs my_block -updateblockargs "{'param': 2}"</pre></td></tr></table>
+
+<h2><font color="#145A86">AI management from the command line</font></h2>
+<p>These options mirror <strong>Preferences &gt; AI</strong> and do not require a model file. Results are printed as JSON on standard output.</p>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Option</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Description</font></th></tr>
+<tr><td><code>-ai_provider PROVIDER</code></td><td>Select <code>ChatGPT</code>, <code>Ollama</code>, <code>LM Studio</code> or <code>none</code>.</td></tr>
+<tr><td><code>-ai_providers</code></td><td>List supported providers with their API URL and model.</td></tr>
+<tr><td><code>-ai_models</code></td><td>List models available from the active provider.</td></tr>
+<tr><td><code>-ai_model MODEL</code></td><td>Select the model used by the active provider.</td></tr>
+<tr><td><code>-ai_api_url URL</code></td><td>Set the active API URL of the selected provider.</td></tr>
+<tr><td><code>-ai_api_key KEY</code></td><td>Set the OpenAI API key used by ChatGPT.</td></tr>
+<tr><td><code>-ai_save</code></td><td>Persist the selection in the user configuration (<code>~/.devsimpy</code>).</td></tr>
+</table>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre># Inspect providers and Ollama models
+python devsimpy-nogui.py -ai_providers
+python devsimpy-nogui.py -ai_provider Ollama -ai_models
+
+# Point LM Studio to another server, then list its models
+python devsimpy-nogui.py -ai_provider "LM Studio" -ai_api_url http://localhost:1234/v1 -ai_models
+
+# Configure ChatGPT and persist the selection
+python devsimpy-nogui.py -ai_provider ChatGPT -ai_api_key &lt;key&gt; -ai_model gpt-4.1-nano -ai_save
+
+# Show the active provider, model and API URL
+python devsimpy-nogui.py -ai_provider Ollama</pre></td></tr></table>
+<p>When <code>-ai_save</code> is omitted, changes apply only to the current invocation.</p>
+
+<h2><font color="#145A86">AI model and SES generation</font></h2>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Option</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Description</font></th></tr>
+<tr><td><code>-ai_create PROMPT</code></td><td>Generate a coupled <code>.dsp</code> model from the prompt (requires <code>OUTPUT.dsp</code>).</td></tr>
+<tr><td><code>-ai_structure_only</code></td><td>With <code>-ai_create</code>: create submodel stubs without generating atomic code.</td></tr>
+<tr><td><code>-with_ef</code></td><td>With <code>-ai_create</code>: include the Experimental Frame (Generator, Acceptor, Transducer) and wire it.</td></tr>
+<tr><td><code>-ai_test [SIMULATION_TIME]</code></td><td>With <code>-ai_create</code>: simulate the generated model after generation (default 10).</td></tr>
+<tr><td><code>-ai_create_ses PROMPT</code></td><td>Generate a System Entity Structure JSON file from the prompt (requires <code>OUTPUT.json</code>).</td></tr>
+<tr><td><code>-ai_ontology PATH</code></td><td>With <code>-ai_create_ses</code> or <code>-ai_create</code>: ontology file used to derive the SES.</td></tr>
+<tr><td><code>-ai_ses PATH</code></td><td>With <code>-ai_create</code>: SES JSON file or model archive used to guide generation.</td></tr>
+</table>
+<p>A bare output name such as <code>traffic.dsp</code> is written to <code>ai_generated/traffic/traffic.dsp</code>, together with a generation trace file <code>log.md</code>. An explicit path keeps its directory. Errors are written to standard error and exit with code 1.</p>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre># Generate a coupled model, validate it with an Experimental Frame and test it
+python devsimpy-nogui.py traffic.dsp -ai_create "a traffic light system" -with_ef -ai_test 10 -with_progress
+
+# Generate structure only
+python devsimpy-nogui.py traffic.dsp -ai_create "a traffic light system" -ai_structure_only
+
+# Generate an SES from an ontology, then use it to generate a model
+python devsimpy-nogui.py traffic.ses.json -ai_create_ses "a traffic light system" -ai_ontology traffic.owl
+python devsimpy-nogui.py traffic.dsp -ai_create "a traffic light system" -ai_ses traffic.ses.json -ai_test 10</pre></td></tr></table>
+
+<h2><font color="#145A86">Return codes and output</font></h2>
+<ul>
+<li>JSON results are printed on standard output; errors are written on standard error with exit code 1.</li>
+<li><code>-docker</code> and <code>-sim_kernel</code> only apply with <code>-zip</code>; <code>-updateblockargs</code> only applies with <code>-blockargs</code>.</li>
+<li>AI secrets are removed from traces printed to logs.</li>
+</ul>
+<table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Simulation.html">&#8592; Previous: Running Simulations</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="AIAssistant.html">Next: AI Assistant &#8594;</a></td></tr></table>
+<br><hr><font size="2" color="#666666">DEVSimPy 6.0 User Guide. Generated from HTML sources in devsimpy/doc/html/en.</font>
+</body>
+</html>

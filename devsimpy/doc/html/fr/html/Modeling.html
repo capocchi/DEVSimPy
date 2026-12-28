@@ -1,0 +1,191 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Construire des modèles DEVS - Guide utilisateur DEVSimPy - DEVSimPy</title>
+<style type="text/css">
+/* DEVSimPy HTML Help - compatible with wx.html.HtmlWindow */
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10pt;
+    color: #222222;
+    background-color: #ffffff;
+    margin: 12px;
+}
+h1 {
+    font-size: 20pt;
+    color: #145a86;
+    border-bottom: 2px solid #d6e6f2;
+    padding-bottom: 4px;
+    margin-top: 4px;
+}
+h2 {
+    font-size: 14pt;
+    color: #145a86;
+    margin-top: 22px;
+    margin-bottom: 6px;
+}
+h3 {
+    font-size: 11.5pt;
+    color: #333333;
+    margin-top: 14px;
+    margin-bottom: 4px;
+}
+p {
+    margin-top: 6px;
+    margin-bottom: 8px;
+}
+p.lead {
+    font-size: 11pt;
+    color: #333333;
+}
+ul, ol {
+    margin-top: 4px;
+    margin-bottom: 10px;
+}
+li {
+    margin-bottom: 3px;
+}
+pre {
+    background-color: #f4f6f8;
+    border: 1px solid #ccd6df;
+    padding: 7px;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    color: #1f2933;
+}
+code {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    background-color: #f2f4f6;
+    color: #102a43;
+}
+a {
+    color: #0b5ea8;
+}
+table.grid {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 14px;
+}
+table.grid th {
+    background-color: #e8f1f8;
+    border: 1px solid #b8cbd9;
+    text-align: left;
+    padding: 4px 6px;
+    color: #123b56;
+}
+table.grid td {
+    border: 1px solid #cfdae2;
+    padding: 4px 6px;
+    vertical-align: top;
+}
+table.nav {
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 8px;
+    border-top: 1px solid #d6e6f2;
+    border-bottom: 1px solid #d6e6f2;
+}
+table.nav td {
+    font-size: 9pt;
+    padding: 4px;
+}
+.banner {
+    font-size: 9pt;
+    color: #145a86;
+    border-bottom: 2px solid #145a86;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+}
+.figure {
+    margin: 10px 0 16px 0;
+    padding: 8px;
+    border: 1px solid #d0dbe3;
+    background-color: #fafcfd;
+}
+.caption {
+    font-size: 9pt;
+    color: #555555;
+    margin-top: 4px;
+}
+.note {
+    background-color: #fff8e1;
+    border: 1px solid #e6c96b;
+    padding: 8px;
+    margin: 10px 0;
+}
+.footer {
+    margin-top: 24px;
+    border-top: 1px solid #d6e6f2;
+    padding-top: 6px;
+    font-size: 8.5pt;
+    color: #666666;
+}
+table.toc td {
+    padding: 3px 6px;
+    vertical-align: top;
+    border-bottom: 1px dotted #d0dbe3;
+}
+
+</style>
+<link rel="stylesheet" type="text/css" href="style.css">
+</head>
+<body>
+<div class="banner"><img src="img/logo.png" width="24" height="24" alt=""> <strong>DEVSimPy 6.0</strong> &mdash; Guide utilisateur DEVSimPy</div><table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Interface.html">&#8592; Précédent: Fenêtre principale et interface</a></td><td align="center"><a href="toc.html">Sommaire</a></td><td align="right"><a href="ModelCode.html">Suivant: Écrire le code d&#x27;un modèle &#8594;</a></td></tr></table>
+<h1><font color="#145A86">Construire des modèles DEVS</font></h1>
+<p class="lead">Un projet DEVSimPy est composé de bibliothèques de modèles réutilisables et d'un ou plusieurs diagrammes. Les diagrammes sont enregistrés au format <code>.dsp</code> (ou YAML pour les extensions multi-agents).</p>
+
+<h2><font color="#145A86">Bibliothèques de modèles</font></h2>
+<p>Le panneau <strong>Libraries</strong> (Librairies) affiche l'arborescence des bibliothèques et des modèles disponibles. Développez une bibliothèque pour voir ses modèles, puis faites glisser un modèle sur un diagramme pour l'instancier.</p>
+<ul>
+<li>Utilisez les boutons du panneau (ajouter, supprimer, rafraîchir, aide, trier) pour gérer les bibliothèques et actualiser la liste.</li>
+<li>Un clic droit sur une bibliothèque propose <strong>Add</strong> (Ajouter) un modèle ou un sous-répertoire, <strong>Rename</strong> (Renommer), <strong>Update</strong> (Mettre à jour), <strong>Edit</strong> (Éditer), <strong>Export</strong> (Exporter), <strong>Delete</strong> (Supprimer), <strong>Documentation</strong> et <strong>Help</strong> (Aide).</li>
+<li>Un clic droit sur un modèle permet d'éditer son module Python, de le renommer, de l'exporter, de le mettre à jour, d'afficher sa documentation ou de l'insérer dans le diagramme courant.</li>
+<li>L'action de premier niveau <strong>New/Import</strong> (Créer/Importer) crée une bibliothèque ou importe une archive de modèles existante.</li>
+</ul>
+<p>DEVSimPy fournit la bibliothèque <code>Domain</code>, organisée en dossiers tels que <em>Basic</em>, <em>Collector</em>, <em>FSM</em>, <em>Generator</em> et <em>Web</em>. Voir <a href="LibrariesPlugins.html">Bibliothèques et plugins</a> pour les détails.</p>
+
+<h2><font color="#145A86">Créer un modèle avec l'assistant</font></h2>
+<p>Cliquez sur le bouton vert <strong>+ New Model</strong> de la barre d'outils ou utilisez le menu contextuel du diagramme. L'assistant de génération de modèle demande d'abord quel type de modèle DEVS créer.</p>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/model_wizard_type.png" width="420" alt="Assistant de génération de modèle : choix du type"><br><font size="2" color="#555555">L'assistant de génération de modèle. Choisissez Atomic model, Coupled model, Input Port ou Output Port.</font></td></tr></table>
+<h3><font color="#145A86">Modèle atomique</font></h3>
+<p>La page d'un modèle atomique permet de définir le libellé, la catégorie de comportement (<em>Default</em>, <em>Generator</em>, <em>Viewer</em>, <em>Collector</em>), le nombre de ports d'entrée et de sortie, le fichier d'implémentation Python et l'archive de sortie <code>.amd</code>. Le bouton <strong>AI Prompt</strong> peut générer le code Python à partir d'une description textuelle lorsqu'un fournisseur d'IA est configuré.</p>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/model_wizard_atomic.png" width="420" alt="Page de l'assistant pour un modèle atomique"><br><font size="2" color="#555555">La page Atomic Model (AMD). Choisissez un fichier Python par défaut, un fichier existant, ou laissez l'IA générer le comportement.</font></td></tr></table>
+<h3><font color="#145A86">Modèle couplé</font></h3>
+<p>La page d'un modèle couplé permet de définir le libellé, les nombres de ports d'entrée/sortie, l'implémentation Python et l'archive de sortie. Le bouton <strong>AI Prompt</strong> ouvre l'assistant de modèle couplé par IA, qui génère une structure (JSON et aperçu graphique) et peut optionnellement créer les modèles atomiques.</p>
+<h3><font color="#145A86">Ports d'entrée et de sortie</font></h3>
+<p>Les pages de création de ports permettent de choisir un identifiant automatique ou un libellé pour un nouvel <code>IPort</code> ou <code>OPort</code>, utilisable ensuite dans les diagrammes couplés.</p>
+
+<h2><font color="#145A86">Éditer les diagrammes</font></h2>
+<h3><font color="#145A86">Ajouter et connecter des modèles</font></h3>
+<ul>
+<li>Faites glisser un modèle depuis le panneau Libraries sur la zone de dessin, ou utilisez le menu contextuel du canevas.</li>
+<li>Chaque modèle expose des ports d'entrée et de sortie. Faites glisser un lien d'un port de sortie vers un port d'entrée pour créer une connexion.</li>
+<li>Choisissez le style de tracé des connexions dans la barre d'outils : <em>Direct</em>, <em>Square</em>, <em>Linear</em> ou <em>Curve</em>.</li>
+<li>Les connexions peuvent être verrouillées/déverrouillées, activées/désactivées pour la simulation, pivotées ou supprimées depuis leur menu contextuel.</li>
+</ul>
+<h3><font color="#145A86">Sélectionner et modifier une forme</font></h3>
+<p>Un clic droit sur un modèle ouvre son menu contextuel : <strong>Edit</strong> (Édition du code), <strong>Log</strong>, <strong>Copy/Paste/Cut</strong> (Copier/Coller/Couper), <strong>Lock</strong> (Bloquer), <strong>Rotate</strong> (Rotation), <strong>Rename</strong> (Renommer), <strong>Connect to</strong> (Connecter à), <strong>Export</strong> (Exporter), <strong>Disable</strong> (Désactiver), <strong>Delete</strong> (Supprimer) et <strong>Properties</strong> (Propriétés). Pour un modèle couplé, <strong>Modify with AI...</strong> rouvre l'assistant qui l'a généré, si l'IA a été utilisée.</p>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/model_properties.png" width="360" alt="Boîte de propriétés"><br><font size="2" color="#555555">Double-cliquez sur une forme (ou choisissez <strong>Properties</strong>) pour modifier ses attributs et lire sa documentation.</font></td></tr></table>
+<p>Les attributs courants incluent <code>label</code>, <code>label_pos</code>, <code>pen</code>, <code>fill</code>, <code>font</code>, <code>image_path</code>, le nombre de ports, les paramètres propres au modèle et <code>python_path</code>. Modifiez une cellule de la colonne <em>Value</em> puis fermez la boîte de dialogue pour appliquer les changements.</p>
+
+<h2><font color="#145A86">Outils au niveau du diagramme</font></h2>
+<ul>
+<li><strong>Ajouter des constantes</strong> (menu <em>Diagramme</em>) charge des constantes nommées partagées par les modèles du diagramme.</li>
+<li><strong>Priorité</strong> (<code>F3</code>) ouvre l'éditeur de priorité pour la fonction de sélection. Elle est disponible avec le noyau PyDEVS ; PyPDEVS gère la concurrence en parallèle.</li>
+<li><strong>Information</strong> affiche un résumé des modèles, ports et connexions du diagramme.</li>
+<li><strong>Niveaux d'abstraction</strong> (sélecteur <em>Level</em> de la barre d'outils, 0–20) : le niveau 0 est le diagramme de base ; les niveaux supérieurs activent les gestionnaires d'abstraction descendante et ascendante (DAM/UAM) pour les vues hiérarchiques.</li>
+<li><strong>Détacher</strong> ouvre le diagramme courant dans une fenêtre séparée ; <strong>Perspectives</strong> enregistre les dispositions des panneaux.</li>
+<li><strong>Débogueur</strong> (<code>F4</code>) vérifie le modèle maître DEVS avant la simulation. Corrigez toute erreur signalée avant d'appuyer sur <code>F5</code>.</li>
+</ul>
+
+<h2><font color="#145A86">Enregistrement et import</font></h2>
+<p>Utilisez <strong>Fichier &gt; Sauvegarder</strong> ou <strong>Sauvegarder sous</strong> pour écrire un fichier <code>.dsp</code>. DEVSimPy peut aussi importer des modèles Python/PyDEVS dans une bibliothèque, importer des fichiers YAML, importer des spécifications XML SES et ouvrir plusieurs fichiers <code>.dsp</code> à la fois depuis la ligne de commande :</p>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>python devsimpy.py chemin/vers/modele.dsp
+python devsimpy.py "chemin/vers/*.dsp"</pre></td></tr></table>
+<table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Interface.html">&#8592; Précédent: Fenêtre principale et interface</a></td><td align="center"><a href="toc.html">Sommaire</a></td><td align="right"><a href="ModelCode.html">Suivant: Écrire le code d&#x27;un modèle &#8594;</a></td></tr></table>
+<br><hr><font size="2" color="#666666">Guide utilisateur DEVSimPy 6.0. Généré à partir des sources HTML de devsimpy/doc/html/fr.</font>
+</body>
+</html>

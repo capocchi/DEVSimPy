@@ -1,0 +1,218 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Writing Model Code - DEVSimPy User Guide - DEVSimPy</title>
+<style type="text/css">
+/* DEVSimPy HTML Help - compatible with wx.html.HtmlWindow */
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10pt;
+    color: #222222;
+    background-color: #ffffff;
+    margin: 12px;
+}
+h1 {
+    font-size: 20pt;
+    color: #145a86;
+    border-bottom: 2px solid #d6e6f2;
+    padding-bottom: 4px;
+    margin-top: 4px;
+}
+h2 {
+    font-size: 14pt;
+    color: #145a86;
+    margin-top: 22px;
+    margin-bottom: 6px;
+}
+h3 {
+    font-size: 11.5pt;
+    color: #333333;
+    margin-top: 14px;
+    margin-bottom: 4px;
+}
+p {
+    margin-top: 6px;
+    margin-bottom: 8px;
+}
+p.lead {
+    font-size: 11pt;
+    color: #333333;
+}
+ul, ol {
+    margin-top: 4px;
+    margin-bottom: 10px;
+}
+li {
+    margin-bottom: 3px;
+}
+pre {
+    background-color: #f4f6f8;
+    border: 1px solid #ccd6df;
+    padding: 7px;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    color: #1f2933;
+}
+code {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    background-color: #f2f4f6;
+    color: #102a43;
+}
+a {
+    color: #0b5ea8;
+}
+table.grid {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 14px;
+}
+table.grid th {
+    background-color: #e8f1f8;
+    border: 1px solid #b8cbd9;
+    text-align: left;
+    padding: 4px 6px;
+    color: #123b56;
+}
+table.grid td {
+    border: 1px solid #cfdae2;
+    padding: 4px 6px;
+    vertical-align: top;
+}
+table.nav {
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 8px;
+    border-top: 1px solid #d6e6f2;
+    border-bottom: 1px solid #d6e6f2;
+}
+table.nav td {
+    font-size: 9pt;
+    padding: 4px;
+}
+.banner {
+    font-size: 9pt;
+    color: #145a86;
+    border-bottom: 2px solid #145a86;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+}
+.figure {
+    margin: 10px 0 16px 0;
+    padding: 8px;
+    border: 1px solid #d0dbe3;
+    background-color: #fafcfd;
+}
+.caption {
+    font-size: 9pt;
+    color: #555555;
+    margin-top: 4px;
+}
+.note {
+    background-color: #fff8e1;
+    border: 1px solid #e6c96b;
+    padding: 8px;
+    margin: 10px 0;
+}
+.footer {
+    margin-top: 24px;
+    border-top: 1px solid #d6e6f2;
+    padding-top: 6px;
+    font-size: 8.5pt;
+    color: #666666;
+}
+table.toc td {
+    padding: 3px 6px;
+    vertical-align: top;
+    border-bottom: 1px dotted #d0dbe3;
+}
+
+</style>
+<link rel="stylesheet" type="text/css" href="style.css">
+</head>
+<body>
+<div class="banner"><img src="img/logo.png" width="24" height="24" alt=""> <strong>DEVSimPy 6.0</strong> &mdash; DEVSimPy User Guide</div><table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Modeling.html">&#8592; Previous: Building DEVS Models</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="Simulation.html">Next: Running Simulations &#8594;</a></td></tr></table>
+<h1><font color="#145A86">Writing Model Code</font></h1>
+<p class="lead">Atomic DEVS models are Python classes inheriting from <code>DomainBehavior</code>; coupled models inherit from <code>DomainStructure</code>. DEVSimPy adapts these interfaces to the kernel selected in Preferences.</p>
+
+<h2><font color="#145A86">Imports and base classes</font></h2>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>from DomainInterface import DomainBehavior
+from DomainInterface import DomainStructure
+from DomainInterface.Object import Message</pre></td></tr></table>
+<p>Using the <code>DomainInterface</code> imports keeps your model compatible with the active kernel (<code>PyDEVS</code>, <code>PyPDEVS</code> or <code>BrokerDEVS</code>) and with the built-in AI assistant.</p>
+
+<h2><font color="#145A86">Atomic model skeleton</font></h2>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>from DomainInterface import DomainBehavior
+from DomainInterface.Object import Message
+
+class MyAtomicModel(DomainBehavior):
+    def __init__(self):
+        DomainBehavior.__init__(self)
+        self.initPhase("active", 1.0)
+        self.state["count"] = 0
+
+    def intTransition(self):
+        self.state["count"] += 1
+        return self.getState()["phase"]
+
+    def extTransition(self, inputs):
+        for msg in inputs:
+            self.state["count"] += 1
+        return self.getState()["phase"]
+
+    def outputFnc(self):
+        if self.state["count"] &gt; 0:
+            self.poke(self.OPorts[0], Message(self.state["count"]))
+        return {}
+
+    def timeAdvance(self):
+        return self.getSigma()</pre></td></tr></table>
+<p>Method signatures can vary slightly with the kernel; the AI prompt templates and the bundled examples in <code>Domain/</code> are the best reference. Typical methods are:</p>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Method</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Role</font></th></tr>
+<tr><td><code>__init__</code></td><td>Initialise state with <code>initPhase(phase, sigma)</code> and custom attributes.</td></tr>
+<tr><td><code>intTransition</code></td><td>Internal transition: decide the next state when the time advance expires.</td></tr>
+<tr><td><code>extTransition(inputs)</code></td><td>External transition: react to incoming messages; use <code>getElapsed()</code> for elapsed time.</td></tr>
+<tr><td><code>outputFnc</code></td><td>Produce output messages with <code>poke(port, Message(value))</code>.</td></tr>
+<tr><td><code>timeAdvance</code></td><td>Return the delay until the next internal event (<code>getSigma()</code> or <code>INFINITY</code> to passivate).</td></tr>
+</table>
+
+<h2><font color="#145A86">State and port helpers</font></h2>
+<ul>
+<li>State: <code>getState()</code>, <code>getStatus()</code>, <code>getPhase()</code>, <code>getSigma()</code>, <code>getElapsed()</code>, <code>phaseIs(name)</code>, <code>holdIn(phase, sigma)</code>, <code>passivate()</code>, <code>passivateIn(phase)</code>, <code>setStatus()</code>, <code>setSigma()</code>, <code>setState()</code>.</li>
+<li>Messages and ports: <code>peek(port, *args)</code>, <code>peek_all()</code>, <code>poke(port, value)</code>, <code>getMsgValue(msg)</code>, <code>getMsgTime(msg)</code>, <code>getPortId(port)</code>.</li>
+<li>When an atomic Python CodeBlock is placed in a diagram, its ports are created automatically from the configured input/output counts. Read <code>self.IPorts</code> and write to <code>self.OPorts</code> instead of declaring duplicate ports in the constructor.</li>
+</ul>
+
+<h2><font color="#145A86">Coupled model skeleton</font></h2>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>from DomainInterface import DomainStructure
+
+class MyCoupledModel(DomainStructure):
+    def __init__(self):
+        DomainStructure.__init__(self)
+        # Add and connect sub-models according to the active kernel API.
+        # DEVSimPy builds coupled models from diagrams and .amd archives.</pre></td></tr></table>
+<p>In practice, most coupled models are assembled visually as diagrams and saved in <code>.dsp</code> files or exported as archives, which avoids writing kernel-specific coupling code by hand.</p>
+
+<h2><font color="#145A86">Bundled Domain library</font></h2>
+<p>The <code>Domain</code> directory contains reusable atomic blocks. Generators such as <code>RandomGenerator</code>, <code>FileGenerator</code> and <code>XMLGenerator</code> produce values; collectors such as <code>To_Stdout</code>, <code>MessagesCollector</code>, <code>To_Disk</code> and <code>QuickScope</code> record or display them; FSM and Web blocks provide state machines and web sources.</p>
+
+<h2><font color="#145A86">Using the built-in editor</font></h2>
+<p>Right-click a model and choose <strong>Edit</strong> to open its Python file in the DEVSimPy code editor. The editor provides syntax highlighting, folding, undo/redo, search, an insert-place chooser, an optional external editor (configured in Preferences), and an optional AI assistant panel.</p>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/editor_ai.png" width="680" alt="DEVSimPy built-in code editor with AI assistant panel"><br><font size="2" color="#555555">The built-in code editor with the AI assistant panel docked below the code. Choose <em>Ask</em> or <em>Build</em>, attach optional files, then send the prompt; <em>Insert/Replace</em> applies generated code.</font></td></tr></table>
+<p>Save the file, reload the library (<strong>Libraries &gt; Reload</strong>) and update the model archive if needed before using the updated class in a diagram.</p>
+
+<h2><font color="#145A86">Validation checklist</font></h2>
+<ul>
+<li>Import only from <code>DomainInterface</code> and Python standard modules.</li>
+<li>Do not recreate ports already generated by a CodeBlock.</li>
+<li>Use <code>INFINITY</code> (not a large number) to passivate.</li>
+<li>Run <strong>Debugger</strong> (<code>F4</code>) and a short simulation with a finite final time.</li>
+<li>For AI-generated code, always review the code and run the validation tools before trusting results.</li>
+</ul>
+<table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Modeling.html">&#8592; Previous: Building DEVS Models</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="Simulation.html">Next: Running Simulations &#8594;</a></td></tr></table>
+<br><hr><font size="2" color="#666666">DEVSimPy 6.0 User Guide. Generated from HTML sources in devsimpy/doc/html/en.</font>
+</body>
+</html>

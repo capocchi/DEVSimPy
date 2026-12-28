@@ -1,0 +1,190 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>FAQ et dépannage - Guide utilisateur DEVSimPy - DEVSimPy</title>
+<style type="text/css">
+/* DEVSimPy HTML Help - compatible with wx.html.HtmlWindow */
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10pt;
+    color: #222222;
+    background-color: #ffffff;
+    margin: 12px;
+}
+h1 {
+    font-size: 20pt;
+    color: #145a86;
+    border-bottom: 2px solid #d6e6f2;
+    padding-bottom: 4px;
+    margin-top: 4px;
+}
+h2 {
+    font-size: 14pt;
+    color: #145a86;
+    margin-top: 22px;
+    margin-bottom: 6px;
+}
+h3 {
+    font-size: 11.5pt;
+    color: #333333;
+    margin-top: 14px;
+    margin-bottom: 4px;
+}
+p {
+    margin-top: 6px;
+    margin-bottom: 8px;
+}
+p.lead {
+    font-size: 11pt;
+    color: #333333;
+}
+ul, ol {
+    margin-top: 4px;
+    margin-bottom: 10px;
+}
+li {
+    margin-bottom: 3px;
+}
+pre {
+    background-color: #f4f6f8;
+    border: 1px solid #ccd6df;
+    padding: 7px;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    color: #1f2933;
+}
+code {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    background-color: #f2f4f6;
+    color: #102a43;
+}
+a {
+    color: #0b5ea8;
+}
+table.grid {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 14px;
+}
+table.grid th {
+    background-color: #e8f1f8;
+    border: 1px solid #b8cbd9;
+    text-align: left;
+    padding: 4px 6px;
+    color: #123b56;
+}
+table.grid td {
+    border: 1px solid #cfdae2;
+    padding: 4px 6px;
+    vertical-align: top;
+}
+table.nav {
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 8px;
+    border-top: 1px solid #d6e6f2;
+    border-bottom: 1px solid #d6e6f2;
+}
+table.nav td {
+    font-size: 9pt;
+    padding: 4px;
+}
+.banner {
+    font-size: 9pt;
+    color: #145a86;
+    border-bottom: 2px solid #145a86;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+}
+.figure {
+    margin: 10px 0 16px 0;
+    padding: 8px;
+    border: 1px solid #d0dbe3;
+    background-color: #fafcfd;
+}
+.caption {
+    font-size: 9pt;
+    color: #555555;
+    margin-top: 4px;
+}
+.note {
+    background-color: #fff8e1;
+    border: 1px solid #e6c96b;
+    padding: 8px;
+    margin: 10px 0;
+}
+.footer {
+    margin-top: 24px;
+    border-top: 1px solid #d6e6f2;
+    padding-top: 6px;
+    font-size: 8.5pt;
+    color: #666666;
+}
+table.toc td {
+    padding: 3px 6px;
+    vertical-align: top;
+    border-bottom: 1px dotted #d0dbe3;
+}
+
+</style>
+<link rel="stylesheet" type="text/css" href="style.css">
+</head>
+<body>
+<div class="banner"><img src="img/logo.png" width="24" height="24" alt=""> <strong>DEVSimPy 6.0</strong> &mdash; Guide utilisateur DEVSimPy</div><table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Developer.html">&#8592; Précédent: Développement et architecture</a></td><td align="center"><a href="toc.html">Sommaire</a></td><td align="right">&nbsp;</td></tr></table>
+<h1><font color="#145A86">FAQ et dépannage</font></h1>
+
+<h2><font color="#145A86">Installation et démarrage</font></h2>
+<h3><font color="#145A86">L'application ne démarre pas ou signale une erreur wxPython</font></h3>
+<p>Vérifiez que wxPython 4.2+ est installé dans le même environnement Python que celui utilisé pour lancer DEVSimPy :</p>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>python -c "import wx; print(wx.version())"
+python devsimpy.py -h</pre></td></tr></table>
+<p>Sous Linux, installez les paquets de développement GTK si pip ne trouve pas de wheel wxPython. Sur une machine Linux sans écran, lancez les commandes graphiques avec <code>xvfb-run -a</code>.</p>
+<h3><font color="#145A86">DEVSimPy échoue avec une erreur de configuration</font></h3>
+<p>Réinitialisez la configuration utilisateur avec <code>python devsimpy.py -c</code>, puis redémarrez. Cette commande supprime <code>~/.devsimpy</code> et <code>devsimpy.ini</code>.</p>
+<h3><font color="#145A86">La simulation indique « Diagram is empty »</font></h3>
+<p>L'onglet actif est un diagramme vide (par exemple <code>Diagram0</code>). Sélectionnez l'onglet contenant votre modèle (par exemple <code>model0</code>) avant d'appuyer sur <code>F5</code>, ou faites glisser des modèles depuis le panneau Libraries sur le canevas actif.</p>
+
+<h2><font color="#145A86">Modélisation</font></h2>
+<h3><font color="#145A86">Le débogueur signale des erreurs</font></h3>
+<p>Lancez <code>F4</code> et lisez l'erreur signalée. Les causes fréquentes sont une implémentation manquante, des ports en double, une connexion invalide entre ports ou une archive de modèle non mise à jour après modification du fichier Python.</p>
+<h3><font color="#145A86">Mon modèle Python n'apparaît pas ou ne peut pas être instancié</font></h3>
+<p>Vérifiez que la classe hérite de <code>DomainBehavior</code> ou <code>DomainStructure</code>, que son nom est cohérent avec son archive, et que la bibliothèque a été rechargée/mise à jour après l'édition du fichier.</p>
+<h3><font color="#145A86">Les modifications du code d'un modèle ne sont pas prises en compte</font></h3>
+<p>Enregistrez le fichier Python, rechargez la bibliothèque dans le panneau Libraries et mettez à jour l'archive du modèle (<strong>Update</strong>). Redémarrez DEVSimPy si le module reste en cache.</p>
+
+<h2><font color="#145A86">Simulation</font></h2>
+<h3><font color="#145A86">Une simulation ne se termine jamais</font></h3>
+<p>Utilisez une date finale finie, activez <strong>No Time Limit</strong> uniquement lorsque le modèle est conçu pour se passiver, et vérifiez l'absence de boucles à délai nul ou de modèles qui ne se passivent jamais.</p>
+<h3><font color="#145A86">Les options PyPDEVS ou BrokerDEVS sont absentes</font></h3>
+<p>Vérifiez que les fichiers du noyau correspondant sont présents et sélectionnés dans <strong>Préférences &gt; Simulation</strong>. BrokerDEVS nécessite également la bibliothèque de courtier appropriée et un courtier configuré.</p>
+<h3><font color="#145A86">Les résultats ou journaux sont introuvables</font></h3>
+<p>Vérifiez le répertoire <strong>Output</strong> dans <strong>Préférences &gt; Général</strong> (par défaut <code>out</code> relativement au répertoire courant). Le bouton <strong>Log</strong> du simulateur affiche les diagnostics.</p>
+
+<h2><font color="#145A86">Ligne de commande</font></h2>
+<h3><font color="#145A86"><code>pip</code> ou un module est manquant lors de l'utilisation de la CLI</font></h3>
+<p>Installez les dépendances sans interface graphique avec <code>pip install -r requirements-nogui.txt</code>. Pour la génération par IA, installez aussi <code>openai</code>, <code>ollama</code> et <code>pydantic</code> selon vos besoins, ou installez le paquet complet.</p>
+<h3><font color="#145A86">Pourquoi ma sortie est-elle dans <code>ai_generated/</code> ?</font></h3>
+<p>Un simple nom de fichier de sortie tel que <code>traffic.dsp</code> est placé dans <code>ai_generated/traffic/</code> avec une trace <code>log.md</code>. Indiquez un chemin explicite (par exemple <code>output/traffic.dsp</code>) pour choisir le répertoire.</p>
+
+<h2><font color="#145A86">IA</font></h2>
+<h3><font color="#145A86">Le fournisseur n'est pas connecté</font></h3>
+<ul>
+<li><strong>Ollama</strong> : vérifiez que le serveur est démarré (<code>ollama serve</code>), que l'hôte/port sont corrects (par défaut <code>11434</code>) et qu'un modèle est installé (<code>ollama list</code>).</li>
+<li><strong>LM Studio</strong> : vérifiez que le serveur local est démarré et que l'URL correspond (par défaut <code>http://localhost:1234/v1</code>), puis cliquez sur <strong>Refresh Models</strong>.</li>
+<li><strong>ChatGPT</strong> : vérifiez la clé API, le quota du compte et l'accès réseau ; sélectionnez un nom de modèle disponible pour votre compte.</li>
+</ul>
+<h3><font color="#145A86">La génération échoue ou renvoie du code invalide</font></h3>
+<p>Réessayez avec un prompt plus clair, utilisez un modèle plus grand, validez d'abord la structure avec <strong>Structure only</strong> et relisez le code généré. La CLI écrit un fichier de trace <code>log.md</code> dans le répertoire de sortie.</p>
+
+<h2><font color="#145A86">Aide et diagnostics</font></h2>
+<h3><font color="#145A86">Ma liste de fichiers récents est vide</font></h3>
+<p>Les fichiers récents ne sont enregistrés que lorsque DEVSimPy se ferme normalement. En cas de plantage, rouvrez explicitement le fichier.</p>
+<h3><font color="#145A86">Comment signaler une anomalie ?</font></h3>
+<p>Utilisez le suivi des anomalies à l'adresse <a href="https://github.com/capocchi/DEVSimPy/issues">github.com/capocchi/DEVSimPy/issues</a>, ou <strong>Aide &gt; Contacter l'auteur</strong>. Indiquez la version de DEVSimPy, les versions de Python/wxPython, le système d'exploitation, les étapes de reproduction et le message d'erreur ou le journal complet.</p>
+<table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Developer.html">&#8592; Précédent: Développement et architecture</a></td><td align="center"><a href="toc.html">Sommaire</a></td><td align="right">&nbsp;</td></tr></table>
+<br><hr><font size="2" color="#666666">Guide utilisateur DEVSimPy 6.0. Généré à partir des sources HTML de devsimpy/doc/html/fr.</font>
+</body>
+</html>

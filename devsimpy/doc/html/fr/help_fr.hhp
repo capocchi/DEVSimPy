@@ -1,0 +1,40 @@
+﻿[OPTIONS]
+Compatibility=1.1 or later
+Compiled file=help_fr.chm
+Contents file=Table of Contents.hhc
+Default topic=html\toc.html
+Display compile progress=No
+Index file=Index.hhk
+Language=0x40c French (France)
+Title=Aide DEVSimPy
+
+[FILES]
+html\toc.html
+html\Introduction.html
+html\Installation.html
+html\QuickStart.html
+html\Interface.html
+html\Modeling.html
+html\ModelCode.html
+html\Simulation.html
+html\CommandLine.html
+html\AIAssistant.html
+html\ExportInterop.html
+html\LibrariesPlugins.html
+html\Preferences.html
+html\Developer.html
+html\FAQ.html
+html\style.css
+html\img\editor_ai.png
+html\img\logo.png
+html\img\main_interface.png
+html\img\model_properties.png
+html\img\model_wizard_atomic.png
+html\img\model_wizard_type.png
+html\img\prefs_ai.png
+html\img\prefs_editor.png
+html\img\prefs_general.png
+html\img\prefs_plugins.png
+html\img\prefs_simulation.png
+html\img\simulator_completed.png
+html\img\simulator_initial.png

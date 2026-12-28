@@ -1,0 +1,194 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Exécuter des simulations - Guide utilisateur DEVSimPy - DEVSimPy</title>
+<style type="text/css">
+/* DEVSimPy HTML Help - compatible with wx.html.HtmlWindow */
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10pt;
+    color: #222222;
+    background-color: #ffffff;
+    margin: 12px;
+}
+h1 {
+    font-size: 20pt;
+    color: #145a86;
+    border-bottom: 2px solid #d6e6f2;
+    padding-bottom: 4px;
+    margin-top: 4px;
+}
+h2 {
+    font-size: 14pt;
+    color: #145a86;
+    margin-top: 22px;
+    margin-bottom: 6px;
+}
+h3 {
+    font-size: 11.5pt;
+    color: #333333;
+    margin-top: 14px;
+    margin-bottom: 4px;
+}
+p {
+    margin-top: 6px;
+    margin-bottom: 8px;
+}
+p.lead {
+    font-size: 11pt;
+    color: #333333;
+}
+ul, ol {
+    margin-top: 4px;
+    margin-bottom: 10px;
+}
+li {
+    margin-bottom: 3px;
+}
+pre {
+    background-color: #f4f6f8;
+    border: 1px solid #ccd6df;
+    padding: 7px;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    color: #1f2933;
+}
+code {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    background-color: #f2f4f6;
+    color: #102a43;
+}
+a {
+    color: #0b5ea8;
+}
+table.grid {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 14px;
+}
+table.grid th {
+    background-color: #e8f1f8;
+    border: 1px solid #b8cbd9;
+    text-align: left;
+    padding: 4px 6px;
+    color: #123b56;
+}
+table.grid td {
+    border: 1px solid #cfdae2;
+    padding: 4px 6px;
+    vertical-align: top;
+}
+table.nav {
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 8px;
+    border-top: 1px solid #d6e6f2;
+    border-bottom: 1px solid #d6e6f2;
+}
+table.nav td {
+    font-size: 9pt;
+    padding: 4px;
+}
+.banner {
+    font-size: 9pt;
+    color: #145a86;
+    border-bottom: 2px solid #145a86;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+}
+.figure {
+    margin: 10px 0 16px 0;
+    padding: 8px;
+    border: 1px solid #d0dbe3;
+    background-color: #fafcfd;
+}
+.caption {
+    font-size: 9pt;
+    color: #555555;
+    margin-top: 4px;
+}
+.note {
+    background-color: #fff8e1;
+    border: 1px solid #e6c96b;
+    padding: 8px;
+    margin: 10px 0;
+}
+.footer {
+    margin-top: 24px;
+    border-top: 1px solid #d6e6f2;
+    padding-top: 6px;
+    font-size: 8.5pt;
+    color: #666666;
+}
+table.toc td {
+    padding: 3px 6px;
+    vertical-align: top;
+    border-bottom: 1px dotted #d0dbe3;
+}
+
+</style>
+<link rel="stylesheet" type="text/css" href="style.css">
+</head>
+<body>
+<div class="banner"><img src="img/logo.png" width="24" height="24" alt=""> <strong>DEVSimPy 6.0</strong> &mdash; Guide utilisateur DEVSimPy</div><table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="ModelCode.html">&#8592; Précédent: Écrire le code d&#x27;un modèle</a></td><td align="center"><a href="toc.html">Sommaire</a></td><td align="right"><a href="CommandLine.html">Suivant: Ligne de commande (devsimpy-nogui) &#8594;</a></td></tr></table>
+<h1><font color="#145A86">Exécuter des simulations</font></h1>
+<p class="lead">Les simulations sont gérées depuis l'onglet de simulation ou la fenêtre du simulateur (<code>F5</code>). DEVSimPy prend en charge plusieurs noyaux DEVS, l'exécution en temps réel ou sans limite de temps, la suspension/restauration et la journalisation.</p>
+
+<h2><font color="#145A86">Avant de lancer</font></h2>
+<ol>
+<li>Sélectionnez l'onglet du diagramme actif (par exemple <code>model0</code>, et non un <code>Diagram0</code> vide).</li>
+<li>Lancez le <strong>Débogueur</strong> (<code>F4</code>) pour valider la structure du modèle.</li>
+<li>Vérifiez le noyau et la stratégie dans <strong>Options &gt; Préférences &gt; Simulation</strong>.</li>
+<li>Enregistrez le diagramme afin que la simulation utilise la dernière version.</li>
+</ol>
+
+<h2><font color="#145A86">Le gestionnaire de simulation</font></h2>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/simulator_initial.png" width="640" alt="Boîte de dialogue du gestionnaire de simulation"><br><font size="2" color="#555555">Le gestionnaire de simulation ouvert avec <code>F5</code>. Définissez la date finale et cliquez sur <strong>Run</strong>.</font></td></tr></table>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Contrôle</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Description</font></th></tr>
+<tr><td>Final time</td><td>Date d'arrêt de la simulation en unités de temps. Saisissez <code>inf</code>, <code>infinity</code> ou activez <strong>No Time Limit</strong> pour simuler jusqu'à ce que tous les modèles soient inactifs.</td></tr>
+<tr><td>Run</td><td>Démarre la simulation. Pour les longues exécutions, l'interface reste réactive et la progression est affichée.</td></tr>
+<tr><td>Suspend</td><td>Enregistre un instantané de simulation suspendue, restaurable ensuite depuis <strong>Diagramme &gt; Simulation &gt; Restore</strong>.</td></tr>
+<tr><td>Stop</td><td>Interrompt la simulation en cours.</td></tr>
+<tr><td>Log</td><td>Affiche le journal de simulation et les diagnostics.</td></tr>
+<tr><td>More settings...</td><td>Développe les options propres au noyau (stratégie, réglages temps réel, etc.).</td></tr>
+<tr><td>Progress</td><td>Indique l'avancement et le message de statut final.</td></tr>
+</table>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/simulator_completed.png" width="640" alt="Simulation terminée"><br><font size="2" color="#555555">Simulation terminée : la barre de progression est pleine et le statut indique <em>Completed!</em>.</font></td></tr></table>
+
+<h2><font color="#145A86">Noyaux et stratégies DEVS</font></h2>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Noyau</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Caractéristiques</font></th></tr>
+<tr><td><strong>PyDEVS</strong></td><td>Simulateur DEVS séquentiel classique. Prend en charge des stratégies comme <em>bag-based</em> et l'éditeur de priorité (<code>F3</code>). Noyau par défaut.</td></tr>
+<tr><td><strong>PyPDEVS</strong></td><td>Simulateur DEVS parallèle avec stratégies classiques et parallèles. Prend en charge l'exécution en temps réel et la sémantique des modèles parallèles.</td></tr>
+<tr><td><strong>BrokerDEVS</strong></td><td>Simulation distribuée/streaming via des courtiers de messages (Kafka, MQTT, RabbitMQ selon les bibliothèques installées). Configurez le format des messages et le courtier dans les préférences.</td></tr>
+</table>
+<p>Choisissez <strong>Package</strong> et <strong>Strategy</strong> dans <strong>Préférences &gt; Simulation</strong>. Le bouton <strong>Help</strong> ouvre la documentation du noyau lorsqu'elle est disponible et <strong>Info</strong> décrit la stratégie sélectionnée.</p>
+
+<h2><font color="#145A86">Options de simulation</font></h2>
+<ul>
+<li><strong>No Time Limit</strong> — arrête la simulation automatiquement lorsque tous les modèles sont inactifs.</li>
+<li><strong>Plot refresh frequency (ms)</strong> — fréquence de rafraîchissement des tracés dynamiques pendant l'exécution (100 ms par défaut).</li>
+<li><strong>Sound Notifications</strong> — joue <code>Simulation-Success.wav</code> ou <code>Simulation-Error.wav</code> à la fin ou en cas d'erreur ; des sons personnalisés peuvent être choisis.</li>
+<li><strong>Real time</strong> — disponible avec la simulation PyPDEVS ou l'export autonome ; le rythme suit l'horloge réelle.</li>
+<li><strong>Output</strong> — répertoire configuré dans <strong>Préférences &gt; Général</strong> (par défaut <code>out</code>). Les collecteurs et les données exportées y écrivent.</li>
+</ul>
+
+<h2><font color="#145A86">Tracés et résultats</font></h2>
+<p>Les valeurs de simulation peuvent être visualisées avec des composants de tracé et des collecteurs. Les tracés dynamiques se rafraîchissent selon la fréquence configurée ; les résultats statiques peuvent être inspectés ou exportés sous forme de fichiers de données. Par exemple, l'exemple <code>model0</code> utilise <code>To_Disk</code> pour enregistrer les valeurs générées dans le répertoire de sortie.</p>
+
+<h2><font color="#145A86">Simulations suspendues</font></h2>
+<p><strong>Suspend</strong> enregistre un instantané (fichier du projet, temps et métadonnées d'état). Le sous-menu <strong>Diagramme &gt; Simulation</strong> liste les instantanés disponibles sous <em>Restore</em> et permet de les supprimer. DEVSimPy vérifie également l'existence de simulations suspendues au démarrage.</p>
+
+<h2><font color="#145A86">Profilage</font></h2>
+<p>Les fichiers de profilage des simulations (<code>.prof</code>) sont listés dans <strong>Options &gt; Profil</strong>. En sélectionner un ouvre le rapport de profilage ; <strong>Delete all</strong> supprime les fichiers de profilage du répertoire temporaire.</p>
+
+<h2><font color="#145A86">Exécution sans interface graphique</font></h2>
+<p>Utilisez <code>devsimpy-nogui.py</code> pour les exécutions par lots et l'automatisation. Il prend en charge PyDEVS, PyPDEVS et BrokerDEVS, le mode temps réel, l'exécution distante, l'affichage de la progression et les simulations NTL. Voir <a href="CommandLine.html">Ligne de commande</a>.</p>
+<table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="ModelCode.html">&#8592; Précédent: Écrire le code d&#x27;un modèle</a></td><td align="center"><a href="toc.html">Sommaire</a></td><td align="right"><a href="CommandLine.html">Suivant: Ligne de commande (devsimpy-nogui) &#8594;</a></td></tr></table>
+<br><hr><font size="2" color="#666666">Guide utilisateur DEVSimPy 6.0. Généré à partir des sources HTML de devsimpy/doc/html/fr.</font>
+</body>
+</html>
