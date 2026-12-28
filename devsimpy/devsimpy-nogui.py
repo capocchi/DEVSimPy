@@ -34,6 +34,14 @@
 #     or overwritten), and use an SES JSON file or a model archive to guide
 #     coupled model generation (-ai_ses SES with -ai_create).
 #
+# It also manages the plugins available in Preferences -> Plugins:
+#   - list the installed plugins and their active state (-plugin_list);
+#   - install the plugin .py files of a git repository (-plugin_install URL);
+#   - activate or deactivate a plugin (-plugin_activate NAME,
+#     -plugin_deactivate NAME);
+#   - install a plugin .cfg file (-plugin_config NAME CFG);
+#   - delete a plugin, its .cfg file and its active entry (-plugin_delete NAME).
+#
 # Examples:
 #   python devsimpy-nogui.py -ai_providers
 #   python devsimpy-nogui.py -ai_provider Ollama -ai_models
@@ -46,16 +54,25 @@
 #       -ai_structure_only
 #   python devsimpy-nogui.py traffic.dsp -ai_create "a traffic light system" \
 #       -ai_test 10 -kernel PyDEVS -name ai_run -with_progress
+#   python devsimpy-nogui.py -plugin_list
+#   python devsimpy-nogui.py -plugin_install https://example.org/my_plugin.git
+#   python devsimpy-nogui.py -plugin_activate trace_analyst
+#   python devsimpy-nogui.py -plugin_config trace_analyst trace_analyst.cfg
+#   python devsimpy-nogui.py -plugin_deactivate trace_analyst
+#   python devsimpy-nogui.py -plugin_delete trace_analyst
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
 """
 
 import ast
 import gettext
 import os
+import re
+import shutil
 import sys
 import builtins
 import json
 import subprocess
+import tempfile
 import time
 import traceback
 import urllib.error
@@ -795,6 +812,586 @@ def handle_ai_arguments(args):
 			output["saved_to"] = saved_to
 		else:
 			output = {"models": output, "saved_to": saved_to}
+
+	sys.stdout.write(json.dumps(output, indent=2) + "\n")
+
+
+## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
+#
+# PLUGIN MANAGEMENT
+#
+# The helpers below mirror the plugin preferences of the graphical interface
+# (Preferences -> Plugins) without importing wxPython: list installed plugins,
+# install plugins from a git repository, activate/deactivate them in the user
+# configuration, install a plugin .cfg file and delete plugins.
+#
+## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
+
+PLUGIN_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+IGNORED_PLUGIN_FILES = frozenset({"__init__.py", "setup.py", "conftest.py", "tests.py"})
+GIT_CLONE_TIMEOUT = 120
+
+
+def _user_config_path():
+	"""Return the path of the user ``.devsimpy`` configuration file."""
+	from Utilities import GetUserConfigDir
+
+	return os.path.join(GetUserConfigDir(), ".devsimpy")
+
+
+def _read_user_settings():
+	"""Return the ``settings`` dictionary stored in ``.devsimpy``."""
+	config_path = _user_config_path()
+
+	if not os.path.exists(config_path):
+		return {}
+
+	try:
+		with open(config_path, encoding="utf-8", newline="") as stream:
+			for line in stream:
+				if line.strip().startswith("settings="):
+					settings = ast.literal_eval(line.split("=", 1)[1].strip())
+					return settings if isinstance(settings, dict) else {}
+	except (OSError, SyntaxError, ValueError):
+		return {}
+
+	return {}
+
+
+def plugins_directory():
+	"""Return the directory where DEVSimPy plugins are installed."""
+	directory = str(getattr(builtins, "PLUGINS_PATH", "") or "")
+
+	settings = _read_user_settings()
+	saved_path = settings.get("PLUGINS_PATH")
+
+	if isinstance(saved_path, str) and saved_path.strip():
+		directory = saved_path
+
+	if not directory.strip():
+		raise ValueError(_("PLUGINS_PATH is not configured."))
+
+	return os.path.abspath(directory)
+
+
+def _validate_plugin_name(name):
+	"""Return a valid plugin module name."""
+	name = str(name or "").strip()
+
+	if name.lower().endswith(".py"):
+		name = name[:-3]
+
+	if name == "__init__" or not PLUGIN_NAME_PATTERN.fullmatch(name):
+		raise ValueError(_("Invalid plugin name: {name}").format(name=name or "<empty>"))
+
+	return name
+
+
+def _plugin_path(name, directory=None):
+	return os.path.join(directory or plugins_directory(), f"{name}.py")
+
+
+def _plugin_config_path(name, directory=None):
+	return os.path.join(directory or plugins_directory(), f"{name}.cfg")
+
+
+def _plugins_init_path(directory=None):
+	return os.path.join(directory or plugins_directory(), "__init__.py")
+
+
+def _read_registered_plugin_names(directory=None):
+	"""Return the plugin names listed in the plugins ``__init__.py`` file."""
+	init_path = _plugins_init_path(directory)
+
+	if not os.path.isfile(init_path):
+		return []
+
+	try:
+		with open(init_path, encoding="utf-8") as stream:
+			tree = ast.parse(stream.read(), filename=init_path)
+	except (OSError, SyntaxError, ValueError):
+		return []
+
+	for node in tree.body:
+		if not isinstance(node, ast.Assign):
+			continue
+
+		if not any(
+			isinstance(target, ast.Name) and target.id == "__all__"
+			for target in node.targets
+		):
+			continue
+
+		try:
+			value = ast.literal_eval(node.value)
+		except (SyntaxError, ValueError):
+			return []
+
+		if isinstance(value, (list, tuple)):
+			return [str(item) for item in value if isinstance(item, str)]
+
+	return []
+
+
+def _write_registered_plugin_names(names, directory=None):
+	"""Rewrite the plugin names into the plugins ``__init__.py`` file."""
+	init_path = _plugins_init_path(directory)
+	lines = ["__all__ = [\n"]
+
+	for index, name in enumerate(names):
+		comma = "," if index < len(names) - 1 else ""
+		lines.append(f"\t{name!r}{comma}\n")
+
+	lines.append("]\n")
+
+	with open(init_path, "w", encoding="utf-8") as stream:
+		stream.writelines(lines)
+
+
+def _update_registered_plugins(add=(), remove=(), directory=None):
+	"""Add and/or remove plugin names in the plugins ``__init__.py`` file."""
+	names = _read_registered_plugin_names(directory)
+	changed = False
+
+	for name in remove:
+		if name in names:
+			names.remove(name)
+			changed = True
+
+	for name in add:
+		if name not in names:
+			names.append(name)
+			changed = True
+
+	if changed or not os.path.exists(_plugins_init_path(directory)):
+		_write_registered_plugin_names(names, directory)
+
+	return names
+
+
+def _read_active_plugins():
+	"""Return the list of active plugins stored in ``.devsimpy``."""
+	config_path = _user_config_path()
+
+	if not os.path.exists(config_path):
+		return []
+
+	with open(config_path, encoding="utf-8", newline="") as stream:
+		for line in stream:
+			if not line.strip().startswith("active_plugins="):
+				continue
+
+			value = line.split("=", 1)[1].strip()
+
+			if not value:
+				return []
+
+			try:
+				plugins = ast.literal_eval(value)
+			except (SyntaxError, ValueError) as error:
+				raise ValueError(
+					_("Cannot read active_plugins in {path}").format(path=config_path)
+				) from error
+
+			if isinstance(plugins, (list, tuple)):
+				return [str(plugin) for plugin in plugins]
+
+			raise ValueError(
+				_("Cannot read active_plugins in {path}").format(path=config_path)
+			)
+
+	return []
+
+
+def _write_active_plugins(active_plugins):
+	"""Write the active plugins list in ``.devsimpy`` preserving other entries."""
+	config_path = _user_config_path()
+
+	if not os.path.exists(config_path):
+		raise FileNotFoundError(
+			_("User configuration not found: {path}").format(path=config_path)
+		)
+
+	with open(config_path, encoding="utf-8", newline="") as stream:
+		lines = stream.readlines()
+
+	line_ending = "\r\n" if any(line.endswith("\r\n") for line in lines) else "\n"
+	entry = "active_plugins=" + repr(list(active_plugins)) + line_ending
+	replaced = False
+
+	for index, line in enumerate(lines):
+		if line.strip().startswith("active_plugins="):
+			existing_ending = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
+			lines[index] = entry[: -len(line_ending)] + existing_ending
+			replaced = True
+			break
+
+	if not replaced:
+		if lines and not lines[-1].endswith(("\n", "\r")):
+			lines[-1] += line_ending
+		lines.append(entry)
+
+	temp_path = config_path + ".tmp"
+
+	with open(temp_path, "w", encoding="utf-8", newline="") as stream:
+		stream.writelines(lines)
+
+	os.replace(temp_path, config_path)
+
+	return config_path
+
+
+def list_plugins():
+	"""Return the installed plugins with their active state and config file."""
+	directory = plugins_directory()
+	active_plugins = _read_active_plugins()
+	registered = set(_read_registered_plugin_names(directory))
+	names = set(active_plugins)
+
+	if os.path.isdir(directory):
+		for entry in os.listdir(directory):
+			if entry.endswith(".py") and entry != "__init__.py" and not entry.startswith("_"):
+				names.add(entry[:-3])
+
+	plugins = []
+
+	for name in sorted(names):
+		module_path = _plugin_path(name, directory)
+		config_path = _plugin_config_path(name, directory)
+		installed = os.path.isfile(module_path)
+
+		plugins.append(
+			{
+				"name": name,
+				"installed": installed,
+				"active": name in active_plugins,
+				"registered": name in registered,
+				"path": module_path if installed else None,
+				"config": config_path if os.path.isfile(config_path) else None,
+			}
+		)
+
+	return {
+		"plugins_path": directory,
+		"active_plugins": active_plugins,
+		"plugins": plugins,
+	}
+
+
+def activate_plugin(name):
+	"""Activate an installed plugin and persist the choice in ``.devsimpy``."""
+	name = _validate_plugin_name(name)
+	directory = plugins_directory()
+
+	if not os.path.isfile(_plugin_path(name, directory)):
+		raise ValueError(_("Plugin not found: {name}").format(name=name))
+
+	active_plugins = _read_active_plugins()
+
+	if name not in active_plugins:
+		active_plugins.append(name)
+		_write_active_plugins(active_plugins)
+
+	_update_registered_plugins(add=[name], directory=directory)
+
+	return {"plugin": name, "active_plugins": active_plugins}
+
+
+def deactivate_plugin(name):
+	"""Deactivate a plugin and persist the choice in ``.devsimpy``."""
+	name = _validate_plugin_name(name)
+	active_plugins = _read_active_plugins()
+
+	if name not in active_plugins and not os.path.isfile(_plugin_path(name)):
+		raise ValueError(_("Plugin not found: {name}").format(name=name))
+
+	if name in active_plugins:
+		active_plugins.remove(name)
+		_write_active_plugins(active_plugins)
+
+	return {"plugin": name, "active_plugins": active_plugins}
+
+
+def _parse_plugin_cfg(path):
+	"""Return the key/value settings read from a plugin ``.cfg`` file."""
+	settings = {}
+
+	try:
+		with open(path, encoding="utf-8") as stream:
+			lines = stream.readlines()
+	except UnicodeDecodeError as error:
+		raise ValueError(
+			_("The configuration file is not valid UTF-8 text: {path}").format(path=path)
+		) from error
+
+	for raw in lines:
+		line = raw.strip()
+
+		if not line or line.startswith(("#", ";", "[")) or "=" not in line:
+			continue
+
+		key, _separator, value = line.partition("=")
+		settings[key.strip()] = value.strip().strip('"').strip("'")
+
+	return settings
+
+
+def configure_plugin(name, config_file):
+	"""Install ``config_file`` as the ``<plugin>.cfg`` file of a plugin."""
+	name = _validate_plugin_name(name)
+	directory = plugins_directory()
+
+	if not os.path.isfile(_plugin_path(name, directory)):
+		raise ValueError(_("Plugin not found: {name}").format(name=name))
+
+	source = os.path.abspath(os.path.expanduser(str(config_file or "").strip()))
+
+	if not source.lower().endswith(".cfg"):
+		raise ValueError(
+			_("The configuration file must end with .cfg: {path}").format(path=source)
+		)
+
+	if not os.path.isfile(source):
+		raise FileNotFoundError(
+			_("Configuration file not found: {path}").format(path=source)
+		)
+
+	settings = _parse_plugin_cfg(source)
+	target = _plugin_config_path(name, directory)
+	shutil.copyfile(source, target)
+
+	return {"plugin": name, "config_path": target, "settings": settings}
+
+
+def delete_plugin(name):
+	"""Delete an installed plugin, its configuration file and active entry."""
+	name = _validate_plugin_name(name)
+	directory = plugins_directory()
+	module_path = _plugin_path(name, directory)
+	config_path = _plugin_config_path(name, directory)
+	active_plugins = _read_active_plugins()
+	registered = name in _read_registered_plugin_names(directory)
+
+	if not os.path.isfile(module_path) and name not in active_plugins and not registered:
+		raise ValueError(_("Plugin not found: {name}").format(name=name))
+
+	removed = []
+
+	if os.path.isfile(module_path):
+		os.remove(module_path)
+		removed.append(module_path)
+
+	if os.path.isfile(config_path):
+		os.remove(config_path)
+		removed.append(config_path)
+
+	pyc_path = os.path.join(directory, f"{name}.pyc")
+
+	if os.path.isfile(pyc_path):
+		os.remove(pyc_path)
+		removed.append(pyc_path)
+
+	pycache = os.path.join(directory, "__pycache__")
+
+	if os.path.isdir(pycache):
+		for entry in os.listdir(pycache):
+			if entry.startswith(f"{name}.") and entry.endswith(".pyc"):
+				cache_path = os.path.join(pycache, entry)
+				os.remove(cache_path)
+				removed.append(cache_path)
+
+	deactivated = False
+
+	if name in active_plugins:
+		active_plugins.remove(name)
+		_write_active_plugins(active_plugins)
+		deactivated = True
+
+	_update_registered_plugins(remove=[name], directory=directory)
+
+	return {
+		"plugin": name,
+		"removed": removed,
+		"deactivated": deactivated,
+		"active_plugins": active_plugins,
+	}
+
+
+def _is_plugin_candidate(filename):
+	"""Return True when a repository file looks like a DEVSimPy plugin."""
+	if not filename.endswith(".py"):
+		return False
+
+	if filename in IGNORED_PLUGIN_FILES:
+		return False
+
+	if filename.startswith(("_", ".")):
+		return False
+
+	return not (filename.startswith("test_") or filename.endswith("_test.py"))
+
+
+def _find_plugin_files(repository):
+	"""Find the plugin files of a cloned repository."""
+	candidates = []
+	directories = [os.path.join(repository, "plugins"), repository]
+
+	for directory in directories:
+		if not os.path.isdir(directory):
+			continue
+
+		for entry in sorted(os.listdir(directory)):
+			path = os.path.join(directory, entry)
+
+			if os.path.isfile(path) and _is_plugin_candidate(entry):
+				candidates.append(path)
+
+		if candidates:
+			break
+
+	return candidates
+
+
+def _git_clone(url, destination):
+	"""Clone a git repository into ``destination``."""
+	git_executable = shutil.which("git")
+
+	if not git_executable:
+		raise RuntimeError(_("git executable not found in PATH."))
+
+	environment = os.environ.copy()
+	environment["GIT_TERMINAL_PROMPT"] = "0"
+
+	try:
+		result = subprocess.run(
+			[git_executable, "clone", "--depth", "1", "--", url, destination],
+			capture_output=True,
+			text=True,
+			check=False,
+			timeout=GIT_CLONE_TIMEOUT,
+			env=environment,
+		)
+	except subprocess.TimeoutExpired as error:
+		raise RuntimeError(
+			_("Cloning {url} timed out after {timeout} seconds.").format(
+				url=url, timeout=GIT_CLONE_TIMEOUT
+			)
+		) from error
+
+	if result.returncode != 0:
+		detail = (result.stderr or result.stdout or "").strip()
+
+		raise RuntimeError(
+			_("Could not clone {url}: {error}").format(
+				url=url, error=detail[-1000:] or _("git clone failed")
+			)
+		)
+
+
+def install_plugin_from_git(url):
+	"""Install the plugin files found in a git repository."""
+	url = str(url or "").strip()
+
+	if not url:
+		raise ValueError(_("A git repository URL is required."))
+
+	directory = plugins_directory()
+
+	if not os.path.isdir(directory):
+		raise FileNotFoundError(
+			_("Plugins directory not found: {path}").format(path=directory)
+		)
+
+	temp_root = tempfile.mkdtemp(prefix="devsimpy_plugin_")
+
+	try:
+		repository = os.path.join(temp_root, "repository")
+		_git_clone(url, repository)
+		candidates = _find_plugin_files(repository)
+
+		if not candidates:
+			raise ValueError(
+				_(
+					"No plugin .py file found in {url}: expected .py files at the "
+					"repository root or in its plugins/ directory."
+				).format(url=url)
+			)
+
+		installed = []
+		updated = []
+		config_files = []
+
+		for source in candidates:
+			name = _validate_plugin_name(os.path.splitext(os.path.basename(source))[0])
+
+			try:
+				with open(source, encoding="utf-8") as stream:
+					source_code = stream.read()
+
+				compile(source_code, source, "exec")
+			except (OSError, UnicodeDecodeError, SyntaxError) as error:
+				raise ValueError(
+					_("Invalid plugin file {name}: {error}").format(name=name, error=error)
+				) from error
+
+			target = _plugin_path(name, directory)
+
+			if os.path.isfile(target):
+				updated.append(name)
+			else:
+				installed.append(name)
+
+			shutil.copyfile(source, target)
+
+			source_config = os.path.join(os.path.dirname(source), f"{name}.cfg")
+			target_config = _plugin_config_path(name, directory)
+
+			if os.path.isfile(source_config) and not os.path.exists(target_config):
+				shutil.copyfile(source_config, target_config)
+				config_files.append(f"{name}.cfg")
+
+		names = sorted(set(installed) | set(updated))
+		_update_registered_plugins(add=names, directory=directory)
+
+		return {
+			"source": url,
+			"plugins_path": directory,
+			"installed": installed,
+			"updated": updated,
+			"config_files": config_files,
+		}
+	finally:
+		shutil.rmtree(temp_root, ignore_errors=True)
+
+
+def handle_plugin_arguments(args):
+	"""Apply the plugin management options and write the result as JSON."""
+	output = {}
+	action_done = False
+
+	if args.plugin_install is not None:
+		output["install"] = install_plugin_from_git(args.plugin_install)
+		action_done = True
+
+	if args.plugin_config is not None:
+		name, config_file = args.plugin_config
+		output["config"] = configure_plugin(name, config_file)
+		action_done = True
+
+	if args.plugin_activate is not None:
+		output["activate"] = activate_plugin(args.plugin_activate)
+		action_done = True
+
+	if args.plugin_deactivate is not None:
+		output["deactivate"] = deactivate_plugin(args.plugin_deactivate)
+		action_done = True
+
+	if args.plugin_delete is not None:
+		output["delete"] = delete_plugin(args.plugin_delete)
+		action_done = True
+
+	if args.plugin_list or not action_done:
+		output.update(list_plugins())
 
 	sys.stdout.write(json.dumps(output, indent=2) + "\n")
 
@@ -1722,6 +2319,10 @@ if __name__ == "__main__":
 			"                      [-ai_test [SIMULATION_TIME]]\n"
 			"                      [-ai_ontology ONTOLOGY | -ai_ses SES]\n"
 			"  AI SES generation    OUTPUT.json -ai_create_ses PROMPT [-ai_ontology ONTOLOGY]\n"
+			"  plugin management   -plugin_list | -plugin_install URL |\n"
+			"                      -plugin_activate NAME | -plugin_deactivate NAME |\n"
+			"                      -plugin_config NAME CFG | -plugin_delete NAME\n"
+			"                      (no model file required)\n"
 			"\n"
 			"The model file can be a .dsp or a YAML file. The simulation time is\n"
 			"expressed in time units; use 'inf' or 'ntl' for no time limit."
@@ -1774,9 +2375,19 @@ if __name__ == "__main__":
 			"  python devsimpy-nogui.py traffic.dsp -ai_create 'a traffic light system' "
 			"-ai_ses traffic.ses.json -ai_test 10\n"
 			"\n"
+			"Plugin management examples (no model file needed):\n"
+			"  python devsimpy-nogui.py -plugin_list\n"
+			"  python devsimpy-nogui.py -plugin_install "
+			"https://example.org/my_plugin.git\n"
+			"  python devsimpy-nogui.py -plugin_config trace_analyst "
+			"trace_analyst.cfg\n"
+			"  python devsimpy-nogui.py -plugin_activate trace_analyst\n"
+			"  python devsimpy-nogui.py -plugin_deactivate trace_analyst\n"
+			"  python devsimpy-nogui.py -plugin_delete trace_analyst\n"
+			"\n"
 			"Notes:\n"
-			"  - The AI management options are handled before the model file and exit\n"
-			"    after printing their result as JSON.\n"
+			"  - The AI and plugin management options are handled before the model\n"
+			"    file and exit after printing their result as JSON.\n"
 			"  - JSON results are written on stdout; errors are written on stderr and\n"
 			"    exit with code 1.\n"
 			"  - -docker and -sim_kernel only apply together with -zip, and\n"
@@ -1788,7 +2399,10 @@ if __name__ == "__main__":
 	parser.add_argument(
 		"filename",
 		nargs="?",
-		help=_("DEVSimPy model file (.dsp or YAML); required unless AI options are used"),
+		help=_(
+			"DEVSimPy model file (.dsp or YAML); required unless AI or plugin "
+			"options are used"
+		),
 	)
 	# simulation duration (required in simulation mode)
 	parser.add_argument(
@@ -1993,6 +2607,57 @@ if __name__ == "__main__":
 		metavar="PATH",
 	)
 
+	plugins = parser.add_argument_group(_("plugin management options"))
+	plugins.add_argument(
+		"-plugin_list",
+		"--plugin-list",
+		help=_("List the installed plugins with their active state and configuration"),
+		action="store_true",
+	)
+	plugins.add_argument(
+		"-plugin_install",
+		"--plugin-install",
+		help=_(
+			"Clone a git URL and install the plugin .py files found at its "
+			"root or in its plugins/ directory"
+		),
+		type=str,
+		default=None,
+		metavar="URL",
+	)
+	plugins.add_argument(
+		"-plugin_config",
+		"--plugin-config",
+		help=_("Install CFG as the .cfg configuration file of the plugin NAME"),
+		nargs=2,
+		default=None,
+		metavar=("NAME", "CFG"),
+	)
+	plugins.add_argument(
+		"-plugin_activate",
+		"--plugin-activate",
+		help=_("Activate the plugin NAME and persist it in the user configuration"),
+		type=str,
+		default=None,
+		metavar="NAME",
+	)
+	plugins.add_argument(
+		"-plugin_deactivate",
+		"--plugin-deactivate",
+		help=_("Deactivate the plugin NAME and persist it in the user configuration"),
+		type=str,
+		default=None,
+		metavar="NAME",
+	)
+	plugins.add_argument(
+		"-plugin_delete",
+		"--plugin-delete",
+		help=_("Delete the plugin NAME, its .cfg file and its active entry"),
+		type=str,
+		default=None,
+		metavar="NAME",
+	)
+
 	args = parser.parse_args()
 
 	### AI coupled model or SES generation
@@ -2128,6 +2793,27 @@ if __name__ == "__main__":
 	if ai_action:
 		try:
 			handle_ai_arguments(args)
+		except Exception as error:
+			sys.stderr.write(_("ERROR: {error}\n").format(error=error))
+			sys.exit(1)
+
+		sys.exit(0)
+
+	### plugin management is handled before any model file is required
+	plugin_action = any(
+		(
+			args.plugin_list,
+			args.plugin_install is not None,
+			args.plugin_config is not None,
+			args.plugin_activate is not None,
+			args.plugin_deactivate is not None,
+			args.plugin_delete is not None,
+		)
+	)
+
+	if plugin_action:
+		try:
+			handle_plugin_arguments(args)
 		except Exception as error:
 			sys.stderr.write(_("ERROR: {error}\n").format(error=error))
 			sys.exit(1)

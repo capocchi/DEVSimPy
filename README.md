@@ -148,6 +148,43 @@ python devsimpy-nogui.py -ai_provider Ollama
 The result is printed as JSON on standard output. When `-ai_save` is omitted the
 changes only apply to the current invocation.
 
+### 🔌 Plugin Management (No GUI)
+
+The command line also exposes the plugin preferences of the graphical interface
+(`Preferences -> Plugins`). These options work without a model file and print their
+result as JSON on standard output:
+
+```sh
+# List installed plugins, their active state and configuration file
+python devsimpy-nogui.py -plugin_list
+
+# Clone a git repository and install its plugin .py files
+python devsimpy-nogui.py -plugin_install https://example.org/my_plugin.git
+
+# Install a .cfg configuration file for a plugin
+python devsimpy-nogui.py -plugin_config trace_analyst trace_analyst.cfg
+
+# Activate or deactivate a plugin in ~/.devsimpy
+python devsimpy-nogui.py -plugin_activate trace_analyst
+python devsimpy-nogui.py -plugin_deactivate trace_analyst
+
+# Delete a plugin, its .cfg file and its active entry
+python devsimpy-nogui.py -plugin_delete trace_analyst
+```
+
+| Option | Description |
+| --- | --- |
+| `-plugin_list` | List installed plugins with their active state and configuration |
+| `-plugin_install URL` | Clone a git URL and install the plugin `.py` files found at its root or in its `plugins/` directory |
+| `-plugin_config NAME CFG` | Install `CFG` as the `.cfg` configuration file of the plugin `NAME` |
+| `-plugin_activate NAME` | Activate plugin `NAME` and persist it in the user configuration (`~/.devsimpy`) |
+| `-plugin_deactivate NAME` | Deactivate plugin `NAME` and persist it in the user configuration |
+| `-plugin_delete NAME` | Delete plugin `NAME`, its `.cfg` file and its active entry |
+
+Installed plugins are copied into the directory configured by `PLUGINS_PATH` and
+registered in its `__init__.py`. Activation updates the `active_plugins` entry of
+the user `.devsimpy` configuration file created by the graphical interface.
+
 ## Documentation
 - **[DEVSimPy User Guide v2.8 (French)](http://portailweb.universita.corsica/stockage_public/portail/baaaaaes/files/DEVSimPy_guide_utilisateur.pdf)**
 - **[S. Toma Ph.D. Thesis (English)](https://hal.archives-ouvertes.fr/tel-01141844/document)** *(Winner of the 2014 DEVS PhD Dissertation Award)*
