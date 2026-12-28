@@ -1,0 +1,213 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>AI Assistant - DEVSimPy User Guide - DEVSimPy</title>
+<style type="text/css">
+/* DEVSimPy HTML Help - compatible with wx.html.HtmlWindow */
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10pt;
+    color: #222222;
+    background-color: #ffffff;
+    margin: 12px;
+}
+h1 {
+    font-size: 20pt;
+    color: #145a86;
+    border-bottom: 2px solid #d6e6f2;
+    padding-bottom: 4px;
+    margin-top: 4px;
+}
+h2 {
+    font-size: 14pt;
+    color: #145a86;
+    margin-top: 22px;
+    margin-bottom: 6px;
+}
+h3 {
+    font-size: 11.5pt;
+    color: #333333;
+    margin-top: 14px;
+    margin-bottom: 4px;
+}
+p {
+    margin-top: 6px;
+    margin-bottom: 8px;
+}
+p.lead {
+    font-size: 11pt;
+    color: #333333;
+}
+ul, ol {
+    margin-top: 4px;
+    margin-bottom: 10px;
+}
+li {
+    margin-bottom: 3px;
+}
+pre {
+    background-color: #f4f6f8;
+    border: 1px solid #ccd6df;
+    padding: 7px;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    color: #1f2933;
+}
+code {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    background-color: #f2f4f6;
+    color: #102a43;
+}
+a {
+    color: #0b5ea8;
+}
+table.grid {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 14px;
+}
+table.grid th {
+    background-color: #e8f1f8;
+    border: 1px solid #b8cbd9;
+    text-align: left;
+    padding: 4px 6px;
+    color: #123b56;
+}
+table.grid td {
+    border: 1px solid #cfdae2;
+    padding: 4px 6px;
+    vertical-align: top;
+}
+table.nav {
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 8px;
+    border-top: 1px solid #d6e6f2;
+    border-bottom: 1px solid #d6e6f2;
+}
+table.nav td {
+    font-size: 9pt;
+    padding: 4px;
+}
+.banner {
+    font-size: 9pt;
+    color: #145a86;
+    border-bottom: 2px solid #145a86;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+}
+.figure {
+    margin: 10px 0 16px 0;
+    padding: 8px;
+    border: 1px solid #d0dbe3;
+    background-color: #fafcfd;
+}
+.caption {
+    font-size: 9pt;
+    color: #555555;
+    margin-top: 4px;
+}
+.note {
+    background-color: #fff8e1;
+    border: 1px solid #e6c96b;
+    padding: 8px;
+    margin: 10px 0;
+}
+.footer {
+    margin-top: 24px;
+    border-top: 1px solid #d6e6f2;
+    padding-top: 6px;
+    font-size: 8.5pt;
+    color: #666666;
+}
+table.toc td {
+    padding: 3px 6px;
+    vertical-align: top;
+    border-bottom: 1px dotted #d0dbe3;
+}
+
+</style>
+<link rel="stylesheet" type="text/css" href="style.css">
+</head>
+<body>
+<div class="banner"><img src="img/logo.png" width="24" height="24" alt=""> <strong>DEVSimPy 6.0</strong> &mdash; DEVSimPy User Guide</div><table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="CommandLine.html">&#8592; Previous: Command Line (devsimpy-nogui)</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="ExportInterop.html">Next: Export, Import &amp; Interoperability &#8594;</a></td></tr></table>
+<h1><font color="#145A86">AI Assistant</font></h1>
+<p class="lead">DEVSimPy integrates generative AI to help you generate atomic and coupled DEVS models, edit existing model code, create Experimental Frames and produce System Entity Structures (SES). AI features are optional and can use a cloud provider or local models.</p>
+
+<h2><font color="#145A86">Supported providers</font></h2>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Provider</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Where it runs</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">What it needs</font></th></tr>
+<tr><td><strong>None</strong></td><td>No AI</td><td>Disables AI features.</td></tr>
+<tr><td><strong>ChatGPT</strong></td><td>OpenAI cloud API</td><td>An OpenAI API key and a model name (default <code>gpt-4.1-nano</code>).</td></tr>
+<tr><td><strong>Ollama</strong></td><td>Local machine</td><td>Ollama installed and running, host/port (default port <code>11434</code>) and an installed model (for example <code>mistral</code>).</td></tr>
+<tr><td><strong>LM Studio</strong></td><td>Local machine</td><td>LM Studio server URL (default <code>http://localhost:1234/v1</code>) and a loaded model.</td></tr>
+</table>
+<p>Local providers keep prompts and model files on your machine. ChatGPT sends prompts to OpenAI; review your organisation's confidentiality rules before attaching sensitive files.</p>
+
+<h2><font color="#145A86">Configure AI in Preferences</font></h2>
+<ol>
+<li>Open <strong>Options &gt; Preferences</strong> and select the <strong>AI</strong> tab.</li>
+<li>Choose the provider in <strong>Select AI</strong>.</li>
+<li>Fill in the provider-specific settings:
+<ul>
+<li><strong>ChatGPT</strong>: API Key (use <em>Get API Key</em> to open the OpenAI website) and model name.</li>
+<li><strong>Ollama</strong>: server host and port, <em>Refresh Models</em>, choose a model, or <em>Install Ollama</em>.</li>
+<li><strong>LM Studio</strong>: server URL, <em>Refresh Models</em>, choose or type the loaded model ID.</li>
+</ul>
+</li>
+<li>Optionally enable <strong>Show the AI assistant panel in the code editor by default</strong>.</li>
+<li>Click <strong>Test Connection</strong>. The status should show <em>Connected</em>.</li>
+<li>Click <strong>OK</strong> to apply and save the settings.</li>
+</ol>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/prefs_ai.png" width="640" alt="AI preferences tab"><br><font size="2" color="#555555">The AI tab in Preferences, shown with LM Studio selected. The same tab adapts its configuration fields to the chosen provider.</font></td></tr></table>
+
+<h2><font color="#145A86">AI in the code editor</font></h2>
+<p>Open a model's Python file from its context menu (<strong>Edit</strong>). When AI is configured, an assistant panel appears below the code (or enable it in the editor).</p>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/editor_ai.png" width="680" alt="Code editor with AI panel"><br><font size="2" color="#555555">The built-in code editor with the AI assistant panel: choose <em>Ask</em> or <em>Build</em>, type a prompt, optionally attach TXT/PDF files, and click <em>Build</em>/<em>Send</em>. <em>Insert/Replace</em> applies generated code.</font></td></tr></table>
+<ul>
+<li><strong>Ask</strong> mode answers questions about the open code and can inspect the current code context without modifying it unless asked.</li>
+<li><strong>Build</strong> mode generates or modifies code and keeps a bounded conversation so follow-up requests build on previous turns.</li>
+<li><strong>Attach files...</strong> adds optional TXT or PDF documents (text is extracted locally; scanned PDFs need OCR). Some providers do not accept attachments.</li>
+<li><strong>Stop</strong> cancels a generation; <strong>Clear</strong> resets the assistant.</li>
+<li>The editor can show the chosen model, refresh available models, and restore session context when a model archive is reopened.</li>
+</ul>
+
+<h2><font color="#145A86">AI model generation wizard</font></h2>
+<p>The <strong>+ New Model</strong> wizard offers an <strong>AI Prompt</strong> button for atomic and coupled models once an AI provider is configured.</p>
+<ul>
+<li><strong>Atomic generation</strong>: describe the behaviour in natural language. The AI returns a structured specification and Python code; the result can be previewed, edited, applied to the editor or saved as a model archive.</li>
+<li><strong>Coupled generation</strong>: describe the system. The assistant first generates a coupled structure displayed both as editable JSON and as a graphical preview. Validate/apply it to build the model.</li>
+<li><strong>Structure only</strong>: create submodels and connections with stub atomic models, without generating their code.</li>
+<li><strong>Create and validate an Experimental Frame</strong>: automatically add a Generator, Acceptor and Transducer around the generated model and run validation/correction. If AI cannot generate the frame, a deterministic fallback is used.</li>
+<li><strong>Validation and self-correction</strong>: generated atomic code is checked (structure, syntax, ports); when a check fails, the assistant asks the AI to correct the model before retrying.</li>
+<li><strong>Download JSON</strong>: export the generated model structure.</li>
+<li><strong>Reopen a session</strong>: a coupled model generated with AI stores its session in the archive; choose <strong>Modify with AI...</strong> from its context menu to continue.</li>
+</ul>
+
+<h2><font color="#145A86">SES and ontology generation</font></h2>
+<p>DEVSimPy can generate a System Entity Structure (SES) in JSON from a prompt, optionally guided by an ontology file (<code>.owl</code> or text). The resulting SES can guide coupled model generation, both in the CLI and through the import/generation tools. An SES describes entities, specialisations and aspects used to derive model structures.</p>
+
+<h2><font color="#145A86">AI from the command line</font></h2>
+<p>All AI settings can be inspected or changed with <code>devsimpy-nogui.py</code> (see <a href="CommandLine.html">Command Line</a>):</p>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>python devsimpy-nogui.py -ai_providers
+python devsimpy-nogui.py -ai_provider Ollama -ai_models
+python devsimpy-nogui.py traffic.dsp -ai_create "a traffic light system" -with_ef -ai_test 10 -with_progress</pre></td></tr></table>
+<p>A bare output filename is placed in <code>ai_generated/&lt;name&gt;/</code> with a <code>log.md</code> trace; an explicit output path is honoured as given. API keys and other secrets are redacted from trace logs.</p>
+
+<h2><font color="#145A86">Best practices and limitations</font></h2>
+<ul>
+<li>Always review AI-generated code before using it in critical simulations.</li>
+<li>Prefer concise prompts that state the model type, ports, behaviour, parameters and expected output.</li>
+<li>Start with <strong>Structure only</strong> to validate a coupled architecture before generating atomic code.</li>
+<li>Run <strong>Debugger</strong> (<code>F4</code>) and a short simulation (<code>-ai_test</code>) after generation.</li>
+<li>Small local models can omit fields or produce invalid Python; DEVSimPy normalises common formats and retries, but results are not guaranteed.</li>
+<li>Never publish API keys or attach confidential documents to cloud providers unless authorised.</li>
+<li>If generation fails, check that the provider is reachable and a model is loaded (<strong>Test Connection</strong>, <code>-ai_models</code>).</li>
+</ul>
+<table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="CommandLine.html">&#8592; Previous: Command Line (devsimpy-nogui)</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="ExportInterop.html">Next: Export, Import &amp; Interoperability &#8594;</a></td></tr></table>
+<br><hr><font size="2" color="#666666">DEVSimPy 6.0 User Guide. Generated from HTML sources in devsimpy/doc/html/en.</font>
+</body>
+</html>

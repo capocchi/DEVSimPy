@@ -1,0 +1,205 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Développement et architecture - Guide utilisateur DEVSimPy - DEVSimPy</title>
+<style type="text/css">
+/* DEVSimPy HTML Help - compatible with wx.html.HtmlWindow */
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10pt;
+    color: #222222;
+    background-color: #ffffff;
+    margin: 12px;
+}
+h1 {
+    font-size: 20pt;
+    color: #145a86;
+    border-bottom: 2px solid #d6e6f2;
+    padding-bottom: 4px;
+    margin-top: 4px;
+}
+h2 {
+    font-size: 14pt;
+    color: #145a86;
+    margin-top: 22px;
+    margin-bottom: 6px;
+}
+h3 {
+    font-size: 11.5pt;
+    color: #333333;
+    margin-top: 14px;
+    margin-bottom: 4px;
+}
+p {
+    margin-top: 6px;
+    margin-bottom: 8px;
+}
+p.lead {
+    font-size: 11pt;
+    color: #333333;
+}
+ul, ol {
+    margin-top: 4px;
+    margin-bottom: 10px;
+}
+li {
+    margin-bottom: 3px;
+}
+pre {
+    background-color: #f4f6f8;
+    border: 1px solid #ccd6df;
+    padding: 7px;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    color: #1f2933;
+}
+code {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    background-color: #f2f4f6;
+    color: #102a43;
+}
+a {
+    color: #0b5ea8;
+}
+table.grid {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 14px;
+}
+table.grid th {
+    background-color: #e8f1f8;
+    border: 1px solid #b8cbd9;
+    text-align: left;
+    padding: 4px 6px;
+    color: #123b56;
+}
+table.grid td {
+    border: 1px solid #cfdae2;
+    padding: 4px 6px;
+    vertical-align: top;
+}
+table.nav {
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 8px;
+    border-top: 1px solid #d6e6f2;
+    border-bottom: 1px solid #d6e6f2;
+}
+table.nav td {
+    font-size: 9pt;
+    padding: 4px;
+}
+.banner {
+    font-size: 9pt;
+    color: #145a86;
+    border-bottom: 2px solid #145a86;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+}
+.figure {
+    margin: 10px 0 16px 0;
+    padding: 8px;
+    border: 1px solid #d0dbe3;
+    background-color: #fafcfd;
+}
+.caption {
+    font-size: 9pt;
+    color: #555555;
+    margin-top: 4px;
+}
+.note {
+    background-color: #fff8e1;
+    border: 1px solid #e6c96b;
+    padding: 8px;
+    margin: 10px 0;
+}
+.footer {
+    margin-top: 24px;
+    border-top: 1px solid #d6e6f2;
+    padding-top: 6px;
+    font-size: 8.5pt;
+    color: #666666;
+}
+table.toc td {
+    padding: 3px 6px;
+    vertical-align: top;
+    border-bottom: 1px dotted #d0dbe3;
+}
+
+</style>
+<link rel="stylesheet" type="text/css" href="style.css">
+</head>
+<body>
+<div class="banner"><img src="img/logo.png" width="24" height="24" alt=""> <strong>DEVSimPy 6.0</strong> &mdash; Guide utilisateur DEVSimPy</div><table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Preferences.html">&#8592; Précédent: Préférences et personnalisation</a></td><td align="center"><a href="toc.html">Sommaire</a></td><td align="right"><a href="FAQ.html">Suivant: FAQ et dépannage &#8594;</a></td></tr></table>
+<h1><font color="#145A86">Développement et architecture</font></h1>
+<p class="lead">Cette page résume les principaux modules, les points d'extension et le cycle de développement pour les contributeurs qui souhaitent comprendre ou étendre DEVSimPy.</p>
+
+<h2><font color="#145A86">Vue d'ensemble de l'architecture</font></h2>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Domaine</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Modules principaux</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Responsabilité</font></th></tr>
+<tr><td>Point d'entrée graphique</td><td><code>devsimpy.py</code></td><td>Amorçage de l'application, fenêtre principale, menus, barre d'outils, préférences, plugins et chargement de l'aide.</td></tr>
+<tr><td>Point d'entrée sans interface</td><td><code>devsimpy-nogui.py</code></td><td>Simulation par lots, inspection/export de modèles et génération par IA sans wxPython pour les modes de simulation.</td></tr>
+<tr><td>Diagrammes et formes</td><td><code>Container.py</code>, <code>Components.py</code>, <code>DiagramNotebook.py</code>, <code>DetachedFrame.py</code>, <code>DiagramLayout.py</code></td><td>Dessin, sélection, édition, connexions, disposition et onglets de diagrammes.</td></tr>
+<tr><td>Bibliothèques de modèles</td><td><code>LibPanel.py</code>, <code>LibraryTree.py</code>, <code>DirTreeCtrl.py</code>, <code>ImportLibrary.py</code></td><td>Arborescence des bibliothèques, glisser-déposer, import de modèles, documentation et mise à jour des archives.</td></tr>
+<tr><td>Simulation</td><td><code>SimulationGUI.py</code>, <code>SimulationNoGUI.py</code>, <code>SimulationSnapshot.py</code>, <code>StandaloneNoGUI.py</code></td><td>Gestionnaire de simulation, noyaux et stratégies, instantanés de suspension, export autonome.</td></tr>
+<tr><td>Couche de compatibilité DEVS</td><td><code>DomainInterface.py</code>, <code>Domain/</code></td><td>Classes de base (<code>DomainBehavior</code>, <code>DomainStructure</code>), <code>Message</code> et modèles réutilisables.</td></tr>
+<tr><td>Intégration IA</td><td><code>AIAdapter.py</code>, <code>AIPrompterDialog.py</code>, <code>AIHeadlessAdapter.py</code>, <code>AICoupledSession.py</code>, <code>AtomicModelValidator.py</code>, <code>AI/</code></td><td>Adaptateurs de fournisseurs, prompts, validation, sessions, génération en CLI et prompts explicatifs.</td></tr>
+<tr><td>Configuration</td><td><code>config.py</code>, <code>PreferencesGUI.py</code>, <code>Theme.py</code>, <code>Translation.py</code></td><td>Paramètres utilisateur (<code>~/.devsimpy</code>), panneaux de préférences, mode sombre, traductions gettext.</td></tr>
+</table>
+
+<h2><font color="#145A86">Flux d'exécution d'un modèle</font></h2>
+<ol>
+<li>Un diagramme est enregistré dans un fichier <code>.dsp</code> (ou YAML). Le diagramme contient les formes visuelles, les ports, les connexions et les références aux modules/archives Python des modèles.</li>
+<li>Le <strong>Débogueur</strong> (<code>F4</code>) valide le modèle maître DEVS ; <strong>Simuler</strong> (<code>F5</code>) ou <code>devsimpy-nogui.py</code> le transmet à la couche de simulation.</li>
+<li>La couche de simulation sélectionne le noyau actif (<code>PyDEVS</code>, <code>PyPDEVS</code> ou <code>BrokerDEVS</code>) et adapte les modèles via <code>DomainInterface</code>.</li>
+<li>Les modèles atomiques exécutent leurs méthodes <code>intTransition</code>, <code>extTransition</code>, <code>outputFnc</code> et <code>timeAdvance</code> ; les résultats sont journalisés, tracés ou collectés.</li>
+</ol>
+
+<h2><font color="#145A86">Points d'extension</font></h2>
+<ul>
+<li><strong>Modèles atomiques</strong> : créez une classe héritant de <code>DomainBehavior</code> dans la bibliothèque Domain ou la vôtre. Utilisez l'assistant comme point de départ et suivez les conventions de <a href="ModelCode.html">Écrire le code d'un modèle</a>.</li>
+<li><strong>Modèles couplés</strong> : construisez-les visuellement à partir de formes atomiques/couplées et de connexions ; les archives (<code>.amd</code>/<code>.cmd</code>) conservent la structure et les références de code.</li>
+<li><strong>Plugins</strong> : ajoutez un module Python dans le répertoire des plugins et activez-le dans <strong>Préférences &gt; Plugins</strong>. Les plugins peuvent s'abonner aux événements PubSub et étendre les menus ou panneaux.</li>
+<li><strong>Fournisseurs d'IA</strong> : les adaptateurs de fournisseurs implémentent le contrat <code>DevsAIAdapter</code> dans <code>AIAdapter.py</code> et sont créés par <code>AdapterFactory</code>. Les boîtes de dialogue graphiques et les adaptateurs CLI utilisent cette couche.</li>
+</ul>
+
+<h2><font color="#145A86">Environnement de développement</font></h2>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>git clone --recurse-submodules https://github.com/capocchi/DEVSimPy.git
+cd DEVSimPy
+python -m venv .venv
+pip install -r requirements.txt
+pip install -e .</pre></td></tr></table>
+<p>Respectez les conventions d'indentation et de formatage du projet (tabulations, guillemets doubles lorsque configuré) et exécutez Ruff avant de soumettre une modification :</p>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>ruff check .
+ruff format .</pre></td></tr></table>
+
+<h2><font color="#145A86">Tests</font></h2>
+<p>Les tests se trouvent dans <code>tests/</code> ; chaque fichier <code>test_*.py</code> cible généralement un composant graphique ou une fonctionnalité et doit rester indépendant.</p>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre># Un seul test (recommandé pendant le développement)
+python tests/test_simulationgui.py --autoclose
+
+# Suite de tests complète
+python tests/all.py --autoclose
+
+# Linux sans écran
+xvfb-run -a python tests/test_simulationgui.py --autoclose</pre></td></tr></table>
+<table width="100%" border="1" bgcolor="#FFF8E1" cellpadding="6" cellspacing="0"><tr><td><strong>Règles pour les tests graphiques :</strong> ne mockez pas <code>wx.App</code> ni <code>wx.Frame</code> ; exécutez-les dans une session graphique native sous Windows/macOS, ou avec <code>xvfb-run -a</code> sur un Linux sans écran.</td></tr></table>
+
+<h2><font color="#145A86">Sources de la documentation</font></h2>
+<p>Le guide utilisateur est maintenu en HTML sous <code>devsimpy/doc/html/en/</code> et <code>devsimpy/doc/html/fr/</code>. Chaque répertoire de langue contient ses pages HTML, ses images, <code>help_&lt;lang&gt;.hhp</code>, <code>Table of Contents.hhc</code>, <code>Index.hhk</code> et le paquet <code>Help.zip</code> chargé par l'application lorsque l'utilisateur ouvre <strong>Aide &gt; Aide DEVSimPy</strong>. Le ZIP doit conserver les fichiers d'aide HTML à sa racine afin que <code>HtmlHelpController.AddBook</code> puisse ouvrir le sujet par défaut <code>html/toc.html</code>.</p>
+
+<h2><font color="#145A86">Diagnostic pour les contributeurs</font></h2>
+<ul>
+<li>Réinitialiser une configuration utilisateur corrompue : <code>python devsimpy.py -c</code>.</li>
+<li>Tracer les allocations mémoire depuis la CLI : <code>devsimpy-nogui.py model.dsp -tracemalloc</code>.</li>
+<li>Inspecter la structure et les paramètres d'un modèle en JSON : <code>-json</code>, <code>-blockslist</code>, <code>-blockargs</code>.</li>
+<li>Lire les diagnostics de simulation avec <strong>Log</strong> dans la fenêtre du simulateur ou dans le fichier journal généré.</li>
+<li>Les fichiers de trace de génération IA (<code>log.md</code>) sont écrits à côté des modèles générés.</li>
+</ul>
+<table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Preferences.html">&#8592; Précédent: Préférences et personnalisation</a></td><td align="center"><a href="toc.html">Sommaire</a></td><td align="right"><a href="FAQ.html">Suivant: FAQ et dépannage &#8594;</a></td></tr></table>
+<br><hr><font size="2" color="#666666">Guide utilisateur DEVSimPy 6.0. Généré à partir des sources HTML de devsimpy/doc/html/fr.</font>
+</body>
+</html>

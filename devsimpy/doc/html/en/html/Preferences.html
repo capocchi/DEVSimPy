@@ -1,0 +1,195 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Preferences &amp; Customization - DEVSimPy User Guide - DEVSimPy</title>
+<style type="text/css">
+/* DEVSimPy HTML Help - compatible with wx.html.HtmlWindow */
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10pt;
+    color: #222222;
+    background-color: #ffffff;
+    margin: 12px;
+}
+h1 {
+    font-size: 20pt;
+    color: #145a86;
+    border-bottom: 2px solid #d6e6f2;
+    padding-bottom: 4px;
+    margin-top: 4px;
+}
+h2 {
+    font-size: 14pt;
+    color: #145a86;
+    margin-top: 22px;
+    margin-bottom: 6px;
+}
+h3 {
+    font-size: 11.5pt;
+    color: #333333;
+    margin-top: 14px;
+    margin-bottom: 4px;
+}
+p {
+    margin-top: 6px;
+    margin-bottom: 8px;
+}
+p.lead {
+    font-size: 11pt;
+    color: #333333;
+}
+ul, ol {
+    margin-top: 4px;
+    margin-bottom: 10px;
+}
+li {
+    margin-bottom: 3px;
+}
+pre {
+    background-color: #f4f6f8;
+    border: 1px solid #ccd6df;
+    padding: 7px;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    color: #1f2933;
+}
+code {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    background-color: #f2f4f6;
+    color: #102a43;
+}
+a {
+    color: #0b5ea8;
+}
+table.grid {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 14px;
+}
+table.grid th {
+    background-color: #e8f1f8;
+    border: 1px solid #b8cbd9;
+    text-align: left;
+    padding: 4px 6px;
+    color: #123b56;
+}
+table.grid td {
+    border: 1px solid #cfdae2;
+    padding: 4px 6px;
+    vertical-align: top;
+}
+table.nav {
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 8px;
+    border-top: 1px solid #d6e6f2;
+    border-bottom: 1px solid #d6e6f2;
+}
+table.nav td {
+    font-size: 9pt;
+    padding: 4px;
+}
+.banner {
+    font-size: 9pt;
+    color: #145a86;
+    border-bottom: 2px solid #145a86;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+}
+.figure {
+    margin: 10px 0 16px 0;
+    padding: 8px;
+    border: 1px solid #d0dbe3;
+    background-color: #fafcfd;
+}
+.caption {
+    font-size: 9pt;
+    color: #555555;
+    margin-top: 4px;
+}
+.note {
+    background-color: #fff8e1;
+    border: 1px solid #e6c96b;
+    padding: 8px;
+    margin: 10px 0;
+}
+.footer {
+    margin-top: 24px;
+    border-top: 1px solid #d6e6f2;
+    padding-top: 6px;
+    font-size: 8.5pt;
+    color: #666666;
+}
+table.toc td {
+    padding: 3px 6px;
+    vertical-align: top;
+    border-bottom: 1px dotted #d0dbe3;
+}
+
+</style>
+<link rel="stylesheet" type="text/css" href="style.css">
+</head>
+<body>
+<div class="banner"><img src="img/logo.png" width="24" height="24" alt=""> <strong>DEVSimPy 6.0</strong> &mdash; DEVSimPy User Guide</div><table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="LibrariesPlugins.html">&#8592; Previous: Libraries &amp; Plugins</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="Developer.html">Next: Developer Notes &#8594;</a></td></tr></table>
+<h1><font color="#145A86">Preferences &amp; Customization</font></h1>
+<p class="lead">The Preferences Manager (<strong>Options &gt; Preferences</strong>) controls directories, simulation defaults, editors, AI providers and plugins. Settings are stored in the user configuration file <code>~/.devsimpy</code>.</p>
+
+<h2><font color="#145A86">General</font></h2>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/prefs_general.png" width="640" alt="General preferences tab"><br><font size="2" color="#555555">The General tab: directories, history/font settings, window options and runtime information.</font></td></tr></table>
+<ul>
+<li><strong>Plugins / Libraries / Output directories</strong> — locations used for plugins, model libraries and simulation outputs (default output folder <code>out</code>).</li>
+<li><strong>Recent files</strong> — maximum number of recent files shown in the File menu.</li>
+<li><strong>History depth</strong> — number of undo/redo operations kept in memory.</li>
+<li><strong>Font size</strong> — default font size for block labels.</li>
+<li><strong>wxPython version</strong> — select the wxPython version to use (restart required).</li>
+<li><strong>Enable window transparency</strong> — transparency for detached diagram frames.</li>
+<li><strong>Enable notifications</strong> — show notification messages for important events.</li>
+<li><strong>Enable dark mode</strong> — apply the dark theme to the whole application.</li>
+<li><strong>Information</strong> — displays current wxPython, Python and platform versions.</li>
+</ul>
+
+<h2><font color="#145A86">Simulation</font></h2>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/prefs_simulation.png" width="640" alt="Simulation preferences tab"><br><font size="2" color="#555555">The Simulation tab: choose the DEVS package and strategy, plot refresh frequency, NTL option and sound notifications.</font></td></tr></table>
+<ul>
+<li><strong>Package</strong> — active DEVS kernel (<code>PyDEVS</code>, <code>PyPDEVS</code>, <code>BrokerDEVS</code>). <strong>Help</strong> opens the package documentation.</li>
+<li><strong>Strategy</strong> — simulation algorithm; <strong>Info</strong> explains the selected strategy.</li>
+<li><strong>Message Format</strong> and <strong>Broker</strong> — shown for distributed simulation; <strong>Config</strong> opens broker settings and test connection.</li>
+<li><strong>No Time Limit</strong> — stop when all models are idle.</li>
+<li><strong>Plot refresh frequency (ms)</strong> — dynamic plot update interval.</li>
+<li><strong>Sound Notifications</strong> — enable sounds and choose success/error WAV files, with <strong>Play</strong> preview.</li>
+</ul>
+
+<h2><font color="#145A86">Editor</font></h2>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/prefs_editor.png" width="640" alt="Editor preferences tab"><br><font size="2" color="#555555">The Editor tab lets you use the built-in editor or an external IDE such as Spyder or Pyzo.</font></td></tr></table>
+<ul>
+<li><strong>Use DEVSimPy built-in code editor</strong> — toggle the integrated editor.</li>
+<li><strong>External Editor</strong> — choose an installed editor from the list, refresh or install supported editors, and view editor information.</li>
+<li><strong>Installed Editors</strong> — status and description for each supported editor (Spyder, Pyzo).</li>
+</ul>
+
+<h2><font color="#145A86">AI</font></h2>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/prefs_ai.png" width="640" alt="AI preferences tab"><br><font size="2" color="#555555">The AI tab: provider selection, provider-specific configuration, editor panel startup option, connection test and information.</font></td></tr></table>
+<p>See <a href="AIAssistant.html">AI Assistant</a> for a complete setup walkthrough. The tab includes:</p>
+<ul>
+<li><strong>AI Provider</strong> — <em>None</em>, <em>ChatGPT</em>, <em>Ollama</em> or <em>LM Studio</em>, with an <strong>Info</strong> button.</li>
+<li><strong>Configuration</strong> — API key or server host/port/URL and model selection, with model refresh and installation helpers.</li>
+<li><strong>Code Editor</strong> — show the AI assistant panel by default when a code editor opens.</li>
+<li><strong>Status</strong> — <strong>Test Connection</strong> checks that the provider is ready.</li>
+<li><strong>Information</strong> — provider description and required settings.</li>
+</ul>
+
+<h2><font color="#145A86">Plugins</font></h2>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/prefs_plugins.png" width="640" alt="Plugins preferences tab"><br><font size="2" color="#555555">The Plugins tab manages the plugin files found in the plugins directory.</font></td></tr></table>
+<p>See <a href="LibrariesPlugins.html">Libraries &amp; Plugins</a> for plugin usage and authoring.</p>
+
+<h2><font color="#145A86">Applying and resetting</font></h2>
+<p>Click <strong>OK</strong> to validate changes (a summary of changed settings is shown) or <strong>Cancel</strong> to discard them. The <strong>?</strong> button opens preferences help. To reset all configuration files, run:</p>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>python devsimpy.py -c</pre></td></tr></table>
+<p>This deletes <code>~/.devsimpy</code> and <code>devsimpy.ini</code> after confirmation and restores defaults on next start.</p>
+<table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="LibrariesPlugins.html">&#8592; Previous: Libraries &amp; Plugins</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="Developer.html">Next: Developer Notes &#8594;</a></td></tr></table>
+<br><hr><font size="2" color="#666666">DEVSimPy 6.0 User Guide. Generated from HTML sources in devsimpy/doc/html/en.</font>
+</body>
+</html>

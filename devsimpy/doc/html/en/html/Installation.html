@@ -1,0 +1,197 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Installation - DEVSimPy User Guide - DEVSimPy</title>
+<style type="text/css">
+/* DEVSimPy HTML Help - compatible with wx.html.HtmlWindow */
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10pt;
+    color: #222222;
+    background-color: #ffffff;
+    margin: 12px;
+}
+h1 {
+    font-size: 20pt;
+    color: #145a86;
+    border-bottom: 2px solid #d6e6f2;
+    padding-bottom: 4px;
+    margin-top: 4px;
+}
+h2 {
+    font-size: 14pt;
+    color: #145a86;
+    margin-top: 22px;
+    margin-bottom: 6px;
+}
+h3 {
+    font-size: 11.5pt;
+    color: #333333;
+    margin-top: 14px;
+    margin-bottom: 4px;
+}
+p {
+    margin-top: 6px;
+    margin-bottom: 8px;
+}
+p.lead {
+    font-size: 11pt;
+    color: #333333;
+}
+ul, ol {
+    margin-top: 4px;
+    margin-bottom: 10px;
+}
+li {
+    margin-bottom: 3px;
+}
+pre {
+    background-color: #f4f6f8;
+    border: 1px solid #ccd6df;
+    padding: 7px;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    color: #1f2933;
+}
+code {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    background-color: #f2f4f6;
+    color: #102a43;
+}
+a {
+    color: #0b5ea8;
+}
+table.grid {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 14px;
+}
+table.grid th {
+    background-color: #e8f1f8;
+    border: 1px solid #b8cbd9;
+    text-align: left;
+    padding: 4px 6px;
+    color: #123b56;
+}
+table.grid td {
+    border: 1px solid #cfdae2;
+    padding: 4px 6px;
+    vertical-align: top;
+}
+table.nav {
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 8px;
+    border-top: 1px solid #d6e6f2;
+    border-bottom: 1px solid #d6e6f2;
+}
+table.nav td {
+    font-size: 9pt;
+    padding: 4px;
+}
+.banner {
+    font-size: 9pt;
+    color: #145a86;
+    border-bottom: 2px solid #145a86;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+}
+.figure {
+    margin: 10px 0 16px 0;
+    padding: 8px;
+    border: 1px solid #d0dbe3;
+    background-color: #fafcfd;
+}
+.caption {
+    font-size: 9pt;
+    color: #555555;
+    margin-top: 4px;
+}
+.note {
+    background-color: #fff8e1;
+    border: 1px solid #e6c96b;
+    padding: 8px;
+    margin: 10px 0;
+}
+.footer {
+    margin-top: 24px;
+    border-top: 1px solid #d6e6f2;
+    padding-top: 6px;
+    font-size: 8.5pt;
+    color: #666666;
+}
+table.toc td {
+    padding: 3px 6px;
+    vertical-align: top;
+    border-bottom: 1px dotted #d0dbe3;
+}
+
+</style>
+<link rel="stylesheet" type="text/css" href="style.css">
+</head>
+<body>
+<div class="banner"><img src="img/logo.png" width="24" height="24" alt=""> <strong>DEVSimPy 6.0</strong> &mdash; DEVSimPy User Guide</div><table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Introduction.html">&#8592; Previous: Introduction</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="QuickStart.html">Next: Quick Start &#8594;</a></td></tr></table>
+<h1><font color="#145A86">Installation</font></h1>
+<p class="lead">DEVSimPy can be installed from PyPI for normal use, or run from source for development. A smaller dependency set is available for headless command-line execution.</p>
+
+<h2><font color="#145A86">Requirements</font></h2>
+<ul>
+<li><strong>Python</strong> 3.9 or later (Python 3.10+ is recommended; recent releases are tested up to Python 3.15).</li>
+<li><strong>wxPython</strong> 4.2 or later for the graphical interface (4.3.2+ on Python 3.15).</li>
+<li>A graphical desktop session on Windows, Linux or macOS for the GUI. The command-line tool can run without a display.</li>
+<li>Optional: <strong>Ollama</strong> or <strong>LM Studio</strong> for local AI assistance, or an OpenAI API key for ChatGPT.</li>
+</ul>
+
+<h2><font color="#145A86">Install from PyPI (recommended)</font></h2>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>pip install devsimpy
+devsimpy</pre></td></tr></table>
+<p>The <code>devsimpy</code> command starts the graphical application. To install optional desktop extras:</p>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>pip install "devsimpy[gui]"</pre></td></tr></table>
+
+<h2><font color="#145A86">Install from source</font></h2>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>git clone --recurse-submodules https://github.com/capocchi/DEVSimPy.git
+cd DEVSimPy
+pip install -r requirements.txt
+python devsimpy.py</pre></td></tr></table>
+<p>If the clone is shallow and submodules or history are missing, run <code>git fetch --unshallow</code> and update submodules with <code>git submodule update --init --recursive</code>.</p>
+<p>For editable development installation:</p>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>pip install -e .</pre></td></tr></table>
+
+<h2><font color="#145A86">Headless / command-line dependencies</font></h2>
+<p>On a server or in a batch job where no GUI is needed, install the lighter set of dependencies used by <code>devsimpy-nogui.py</code>:</p>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>pip install -r requirements-nogui.txt</pre></td></tr></table>
+<p>Some AI, messaging or broker features are optional at runtime: install <code>paho-mqtt</code>, <code>kafka-python</code>, <code>confluent_kafka</code>, <code>ollama</code> or <code>openai</code> only if you use the corresponding provider or broker.</p>
+
+<h2><font color="#145A86">Platform notes</font></h2>
+<h3><font color="#145A86">Windows</font></h3>
+<ul>
+<li>Install a 64-bit Python distribution and install wxPython from wheels with <code>pip install wxpython</code>.</li>
+<li>Use a native graphical session; GUI tests and the application cannot run in a non-interactive service session.</li>
+<li>If you use Conda, create or activate an environment containing Python and wxPython, then run <code>python devsimpy.py</code> from that environment.</li>
+</ul>
+<h3><font color="#145A86">Linux</font></h3>
+<ul>
+<li>Install the GTK development libraries required by wxPython if no wheel is available for your distribution.</li>
+<li>On a headless machine, run a GUI test or demo with <code>xvfb-run -a python devsimpy.py</code>.</li>
+<li>Ensure a locale with UTF-8 encoding is available for French accents and translations.</li>
+</ul>
+<h3><font color="#145A86">macOS</font></h3>
+<ul>
+<li>Use a recent Python from python.org or Homebrew and install wxPython in a virtual environment.</li>
+<li>On Apple Silicon, verify that wxPython provides a wheel for your Python version before installing from source.</li>
+</ul>
+
+<h2><font color="#145A86">Verify and troubleshoot</font></h2>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>python -c "import wx; print(wx.version())"
+python devsimpy.py -h
+python devsimpy-nogui.py -h</pre></td></tr></table>
+<p>If DEVSimPy starts with an error caused by a corrupted configuration, reset the user configuration with:</p>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>python devsimpy.py -c</pre></td></tr></table>
+<p>This deletes <code>~/.devsimpy</code> and <code>devsimpy.ini</code> after confirmation. See the <a href="FAQ.html">FAQ</a> for more troubleshooting tips.</p>
+<table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Introduction.html">&#8592; Previous: Introduction</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="QuickStart.html">Next: Quick Start &#8594;</a></td></tr></table>
+<br><hr><font size="2" color="#666666">DEVSimPy 6.0 User Guide. Generated from HTML sources in devsimpy/doc/html/en.</font>
+</body>
+</html>

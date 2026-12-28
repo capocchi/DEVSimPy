@@ -1,0 +1,190 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>FAQ &amp; Troubleshooting - DEVSimPy User Guide - DEVSimPy</title>
+<style type="text/css">
+/* DEVSimPy HTML Help - compatible with wx.html.HtmlWindow */
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10pt;
+    color: #222222;
+    background-color: #ffffff;
+    margin: 12px;
+}
+h1 {
+    font-size: 20pt;
+    color: #145a86;
+    border-bottom: 2px solid #d6e6f2;
+    padding-bottom: 4px;
+    margin-top: 4px;
+}
+h2 {
+    font-size: 14pt;
+    color: #145a86;
+    margin-top: 22px;
+    margin-bottom: 6px;
+}
+h3 {
+    font-size: 11.5pt;
+    color: #333333;
+    margin-top: 14px;
+    margin-bottom: 4px;
+}
+p {
+    margin-top: 6px;
+    margin-bottom: 8px;
+}
+p.lead {
+    font-size: 11pt;
+    color: #333333;
+}
+ul, ol {
+    margin-top: 4px;
+    margin-bottom: 10px;
+}
+li {
+    margin-bottom: 3px;
+}
+pre {
+    background-color: #f4f6f8;
+    border: 1px solid #ccd6df;
+    padding: 7px;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    color: #1f2933;
+}
+code {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    background-color: #f2f4f6;
+    color: #102a43;
+}
+a {
+    color: #0b5ea8;
+}
+table.grid {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 14px;
+}
+table.grid th {
+    background-color: #e8f1f8;
+    border: 1px solid #b8cbd9;
+    text-align: left;
+    padding: 4px 6px;
+    color: #123b56;
+}
+table.grid td {
+    border: 1px solid #cfdae2;
+    padding: 4px 6px;
+    vertical-align: top;
+}
+table.nav {
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 8px;
+    border-top: 1px solid #d6e6f2;
+    border-bottom: 1px solid #d6e6f2;
+}
+table.nav td {
+    font-size: 9pt;
+    padding: 4px;
+}
+.banner {
+    font-size: 9pt;
+    color: #145a86;
+    border-bottom: 2px solid #145a86;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+}
+.figure {
+    margin: 10px 0 16px 0;
+    padding: 8px;
+    border: 1px solid #d0dbe3;
+    background-color: #fafcfd;
+}
+.caption {
+    font-size: 9pt;
+    color: #555555;
+    margin-top: 4px;
+}
+.note {
+    background-color: #fff8e1;
+    border: 1px solid #e6c96b;
+    padding: 8px;
+    margin: 10px 0;
+}
+.footer {
+    margin-top: 24px;
+    border-top: 1px solid #d6e6f2;
+    padding-top: 6px;
+    font-size: 8.5pt;
+    color: #666666;
+}
+table.toc td {
+    padding: 3px 6px;
+    vertical-align: top;
+    border-bottom: 1px dotted #d0dbe3;
+}
+
+</style>
+<link rel="stylesheet" type="text/css" href="style.css">
+</head>
+<body>
+<div class="banner"><img src="img/logo.png" width="24" height="24" alt=""> <strong>DEVSimPy 6.0</strong> &mdash; DEVSimPy User Guide</div><table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Developer.html">&#8592; Previous: Developer Notes</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right">&nbsp;</td></tr></table>
+<h1><font color="#145A86">FAQ &amp; Troubleshooting</font></h1>
+
+<h2><font color="#145A86">Installation and startup</font></h2>
+<h3><font color="#145A86">The application does not start or reports a wxPython error</font></h3>
+<p>Check that wxPython 4.2+ is installed in the same Python environment used to launch DEVSimPy:</p>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>python -c "import wx; print(wx.version())"
+python devsimpy.py -h</pre></td></tr></table>
+<p>On Linux, install GTK development packages if pip cannot find a wxPython wheel. On a headless Linux machine, run GUI commands under <code>xvfb-run -a</code>.</p>
+<h3><font color="#145A86">DEVSimPy fails with a configuration error</font></h3>
+<p>Reset the user configuration with <code>python devsimpy.py -c</code>, then restart. This removes <code>~/.devsimpy</code> and <code>devsimpy.ini</code>.</p>
+<h3><font color="#145A86">Simulation says "Diagram is empty"</font></h3>
+<p>The active tab is an empty diagram (for example <code>Diagram0</code>). Select the tab containing your model (for example <code>model0</code>) before pressing <code>F5</code>, or drag models from the Libraries panel onto the active canvas.</p>
+
+<h2><font color="#145A86">Modelling</font></h2>
+<h3><font color="#145A86">Debugger reports errors</font></h3>
+<p>Run <code>F4</code> and read the reported error. Common causes are a missing implementation, duplicated ports, an invalid connection between ports, or a model archive not updated after editing its Python file.</p>
+<h3><font color="#145A86">My Python model does not appear or cannot be instantiated</font></h3>
+<p>Ensure the class inherits from <code>DomainBehavior</code> or <code>DomainStructure</code>, is named consistently with its archive, and that the library was reloaded/updated after editing the file.</p>
+<h3><font color="#145A86">Changes to a model code are not taken into account</font></h3>
+<p>Save the Python file, reload the library in the Libraries panel and update the model archive (<strong>Update</strong>). Restart DEVSimPy if the module remains cached.</p>
+
+<h2><font color="#145A86">Simulation</font></h2>
+<h3><font color="#145A86">A simulation never ends</font></h3>
+<p>Use a finite final time, enable <strong>No Time Limit</strong> only when the model is designed to passivate, and check for zero-delay loops or models that never passivate.</p>
+<h3><font color="#145A86">PyPDEVS or BrokerDEVS options are missing</font></h3>
+<p>Check that the corresponding kernel files are present and selected in <strong>Preferences &gt; Simulation</strong>. BrokerDEVS also requires the relevant broker library and a configured broker.</p>
+<h3><font color="#145A86">Results or logs are not found</font></h3>
+<p>Check the <strong>Output</strong> directory in <strong>Preferences &gt; General</strong> (default <code>out</code> relative to the working directory). The simulator <strong>Log</strong> button shows diagnostics.</p>
+
+<h2><font color="#145A86">Command line</font></h2>
+<h3><font color="#145A86"><code>pip</code> or a module is missing when running the CLI</font></h3>
+<p>Install the headless requirements with <code>pip install -r requirements-nogui.txt</code>. For AI generation, also install <code>openai</code>, <code>ollama</code> and <code>pydantic</code> as needed, or install the full package.</p>
+<h3><font color="#145A86">Why is my output in <code>ai_generated/</code>?</font></h3>
+<p>A bare output filename such as <code>traffic.dsp</code> is placed in <code>ai_generated/traffic/</code> with a <code>log.md</code> trace. Provide an explicit path (for example <code>output/traffic.dsp</code>) to choose the directory.</p>
+
+<h2><font color="#145A86">AI</font></h2>
+<h3><font color="#145A86">The provider is not connected</font></h3>
+<ul>
+<li><strong>Ollama</strong>: make sure the server is running (<code>ollama serve</code>), the host/port are correct (default <code>11434</code>) and a model is installed (<code>ollama list</code>).</li>
+<li><strong>LM Studio</strong>: make sure the local server is started and the URL matches (default <code>http://localhost:1234/v1</code>), then click <strong>Refresh Models</strong>.</li>
+<li><strong>ChatGPT</strong>: check the API key, account quota and network access; select a model name available to your account.</li>
+</ul>
+<h3><font color="#145A86">Generation fails or returns invalid code</font></h3>
+<p>Retry with a clearer prompt, use a larger model, validate the structure first with <strong>Structure only</strong>, and review the generated code. The CLI writes a trace file <code>log.md</code> in the output directory.</p>
+
+<h2><font color="#145A86">Help and diagnostics</font></h2>
+<h3><font color="#145A86">My recent files list is empty</font></h3>
+<p>Recent files are only recorded when DEVSimPy exits normally. If a crash occurs, reopen the file explicitly.</p>
+<h3><font color="#145A86">How do I report a bug?</font></h3>
+<p>Use the issue tracker at <a href="https://github.com/capocchi/DEVSimPy/issues">github.com/capocchi/DEVSimPy/issues</a>, or <strong>Help &gt; Contact the Author</strong>. Include the DEVSimPy version, Python/wxPython versions, operating system, steps to reproduce and the full error message or log.</p>
+<table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Developer.html">&#8592; Previous: Developer Notes</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right">&nbsp;</td></tr></table>
+<br><hr><font size="2" color="#666666">DEVSimPy 6.0 User Guide. Generated from HTML sources in devsimpy/doc/html/en.</font>
+</body>
+</html>

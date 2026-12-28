@@ -1,0 +1,194 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Running Simulations - DEVSimPy User Guide - DEVSimPy</title>
+<style type="text/css">
+/* DEVSimPy HTML Help - compatible with wx.html.HtmlWindow */
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10pt;
+    color: #222222;
+    background-color: #ffffff;
+    margin: 12px;
+}
+h1 {
+    font-size: 20pt;
+    color: #145a86;
+    border-bottom: 2px solid #d6e6f2;
+    padding-bottom: 4px;
+    margin-top: 4px;
+}
+h2 {
+    font-size: 14pt;
+    color: #145a86;
+    margin-top: 22px;
+    margin-bottom: 6px;
+}
+h3 {
+    font-size: 11.5pt;
+    color: #333333;
+    margin-top: 14px;
+    margin-bottom: 4px;
+}
+p {
+    margin-top: 6px;
+    margin-bottom: 8px;
+}
+p.lead {
+    font-size: 11pt;
+    color: #333333;
+}
+ul, ol {
+    margin-top: 4px;
+    margin-bottom: 10px;
+}
+li {
+    margin-bottom: 3px;
+}
+pre {
+    background-color: #f4f6f8;
+    border: 1px solid #ccd6df;
+    padding: 7px;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    color: #1f2933;
+}
+code {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    background-color: #f2f4f6;
+    color: #102a43;
+}
+a {
+    color: #0b5ea8;
+}
+table.grid {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 14px;
+}
+table.grid th {
+    background-color: #e8f1f8;
+    border: 1px solid #b8cbd9;
+    text-align: left;
+    padding: 4px 6px;
+    color: #123b56;
+}
+table.grid td {
+    border: 1px solid #cfdae2;
+    padding: 4px 6px;
+    vertical-align: top;
+}
+table.nav {
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 8px;
+    border-top: 1px solid #d6e6f2;
+    border-bottom: 1px solid #d6e6f2;
+}
+table.nav td {
+    font-size: 9pt;
+    padding: 4px;
+}
+.banner {
+    font-size: 9pt;
+    color: #145a86;
+    border-bottom: 2px solid #145a86;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+}
+.figure {
+    margin: 10px 0 16px 0;
+    padding: 8px;
+    border: 1px solid #d0dbe3;
+    background-color: #fafcfd;
+}
+.caption {
+    font-size: 9pt;
+    color: #555555;
+    margin-top: 4px;
+}
+.note {
+    background-color: #fff8e1;
+    border: 1px solid #e6c96b;
+    padding: 8px;
+    margin: 10px 0;
+}
+.footer {
+    margin-top: 24px;
+    border-top: 1px solid #d6e6f2;
+    padding-top: 6px;
+    font-size: 8.5pt;
+    color: #666666;
+}
+table.toc td {
+    padding: 3px 6px;
+    vertical-align: top;
+    border-bottom: 1px dotted #d0dbe3;
+}
+
+</style>
+<link rel="stylesheet" type="text/css" href="style.css">
+</head>
+<body>
+<div class="banner"><img src="img/logo.png" width="24" height="24" alt=""> <strong>DEVSimPy 6.0</strong> &mdash; DEVSimPy User Guide</div><table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="ModelCode.html">&#8592; Previous: Writing Model Code</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="CommandLine.html">Next: Command Line (devsimpy-nogui) &#8594;</a></td></tr></table>
+<h1><font color="#145A86">Running Simulations</font></h1>
+<p class="lead">Simulations are managed from the simulation tab or the <strong>F5</strong> simulator window. DEVSimPy supports multiple DEVS kernels, real-time and no-time-limit runs, suspension/restoration and logging.</p>
+
+<h2><font color="#145A86">Before running</font></h2>
+<ol>
+<li>Select the active diagram tab (for example <code>model0</code>, not an empty <code>Diagram0</code>).</li>
+<li>Run <strong>Debugger</strong> (<code>F4</code>) to validate the model structure.</li>
+<li>Check the kernel and strategy in <strong>Options &gt; Preferences &gt; Simulation</strong>.</li>
+<li>Save the diagram so the simulation uses the latest version.</li>
+</ol>
+
+<h2><font color="#145A86">The simulation manager</font></h2>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/simulator_initial.png" width="640" alt="Simulation manager dialog"><br><font size="2" color="#555555">The simulation manager opened with <code>F5</code>. Set the final time and click <strong>Run</strong>.</font></td></tr></table>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Control</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Description</font></th></tr>
+<tr><td>Final time</td><td>Simulation stop time in time units. Enter <code>inf</code>, <code>infinity</code> or enable <strong>No Time Limit</strong> to run until all models are idle.</td></tr>
+<tr><td>Run</td><td>Start the simulation. For long runs the interface remains responsive and progress is shown.</td></tr>
+<tr><td>Suspend</td><td>Save a suspended-simulation snapshot so it can be resumed later from <strong>Diagram &gt; Simulation &gt; Restore</strong>.</td></tr>
+<tr><td>Stop</td><td>Interrupt the current simulation.</td></tr>
+<tr><td>Log</td><td>View the simulation log and diagnostic output.</td></tr>
+<tr><td>More settings...</td><td>Expand kernel-specific options such as strategy or real-time settings.</td></tr>
+<tr><td>Progress</td><td>Shows completion and the final status message.</td></tr>
+</table>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/simulator_completed.png" width="640" alt="Simulation completed"><br><font size="2" color="#555555">A completed simulation: the progress bar is full and the status reads <em>Completed!</em>.</font></td></tr></table>
+
+<h2><font color="#145A86">DEVS kernels and strategies</font></h2>
+<table class="grid" width="100%" border="1" cellpadding="4" cellspacing="0">
+<tr><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Kernel</font></th><th bgcolor="#E8F1F8" align="left"><font color="#123B56">Characteristics</font></th></tr>
+<tr><td><strong>PyDEVS</strong></td><td>Classic sequential DEVS simulator. Supports strategies such as <em>bag-based</em> and the priority editor (<code>F3</code>). Default kernel.</td></tr>
+<tr><td><strong>PyPDEVS</strong></td><td>Parallel DEVS simulator with classic and parallel strategies. Supports real-time execution and parallel model semantics.</td></tr>
+<tr><td><strong>BrokerDEVS</strong></td><td>Distributed/streaming simulation through message brokers (Kafka, MQTT, RabbitMQ depending on installed libraries). Configure message format and broker in Preferences.</td></tr>
+</table>
+<p>Choose <strong>Package</strong> and <strong>Strategy</strong> in <strong>Preferences &gt; Simulation</strong>. The <strong>Help</strong> button opens kernel documentation when available and <strong>Info</strong> describes the selected strategy.</p>
+
+<h2><font color="#145A86">Simulation options</font></h2>
+<ul>
+<li><strong>No Time Limit</strong> — stop automatically when all models are idle.</li>
+<li><strong>Plot refresh frequency (ms)</strong> — how often dynamic plots are refreshed during a run (default 100 ms).</li>
+<li><strong>Sound notifications</strong> — play <code>Simulation-Success.wav</code> or <code>Simulation-Error.wav</code> on completion/error; custom sounds can be selected.</li>
+<li><strong>Real time</strong> — available with PyPDEVS simulation or standalone export; timing follows wall-clock time.</li>
+<li><strong>Output directory</strong> — configured in <strong>Preferences &gt; General</strong> (default <code>out</code>). Collectors and exported data write there.</li>
+</ul>
+
+<h2><font color="#145A86">Plots and results</font></h2>
+<p>Simulation values can be visualised with plot components and collectors. Dynamic plots refresh according to the plot frequency setting; static results can be inspected or exported as data files. For example, the <code>model0</code> example uses <code>To_Disk</code> to record generated values in the output directory.</p>
+
+<h2><font color="#145A86">Suspended simulations</font></h2>
+<p><strong>Suspend</strong> stores a snapshot (project file, time and state metadata). The <strong>Diagram &gt; Simulation</strong> submenu lists available snapshots under <em>Restore</em> and can delete them. DEVSimPy also checks for suspended simulations when it starts.</p>
+
+<h2><font color="#145A86">Profiling</font></h2>
+<p>Simulation profiling files (<code>.prof</code>) are listed in <strong>Options &gt; Profile</strong>. Selecting one opens the profile report; <strong>Delete all</strong> removes profile files from the temporary directory.</p>
+
+<h2><font color="#145A86">Running without the GUI</font></h2>
+<p>Use <code>devsimpy-nogui.py</code> for batch runs and automation. It supports PyDEVS, PyPDEVS and BrokerDEVS, real-time mode, remote execution, progress output and NTL simulations. See <a href="CommandLine.html">Command Line</a>.</p>
+<table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="ModelCode.html">&#8592; Previous: Writing Model Code</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="CommandLine.html">Next: Command Line (devsimpy-nogui) &#8594;</a></td></tr></table>
+<br><hr><font size="2" color="#666666">DEVSimPy 6.0 User Guide. Generated from HTML sources in devsimpy/doc/html/en.</font>
+</body>
+</html>

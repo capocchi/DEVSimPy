@@ -1,0 +1,191 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Building DEVS Models - DEVSimPy User Guide - DEVSimPy</title>
+<style type="text/css">
+/* DEVSimPy HTML Help - compatible with wx.html.HtmlWindow */
+body {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 10pt;
+    color: #222222;
+    background-color: #ffffff;
+    margin: 12px;
+}
+h1 {
+    font-size: 20pt;
+    color: #145a86;
+    border-bottom: 2px solid #d6e6f2;
+    padding-bottom: 4px;
+    margin-top: 4px;
+}
+h2 {
+    font-size: 14pt;
+    color: #145a86;
+    margin-top: 22px;
+    margin-bottom: 6px;
+}
+h3 {
+    font-size: 11.5pt;
+    color: #333333;
+    margin-top: 14px;
+    margin-bottom: 4px;
+}
+p {
+    margin-top: 6px;
+    margin-bottom: 8px;
+}
+p.lead {
+    font-size: 11pt;
+    color: #333333;
+}
+ul, ol {
+    margin-top: 4px;
+    margin-bottom: 10px;
+}
+li {
+    margin-bottom: 3px;
+}
+pre {
+    background-color: #f4f6f8;
+    border: 1px solid #ccd6df;
+    padding: 7px;
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    color: #1f2933;
+}
+code {
+    font-family: "Courier New", Courier, monospace;
+    font-size: 9pt;
+    background-color: #f2f4f6;
+    color: #102a43;
+}
+a {
+    color: #0b5ea8;
+}
+table.grid {
+    border-collapse: collapse;
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 14px;
+}
+table.grid th {
+    background-color: #e8f1f8;
+    border: 1px solid #b8cbd9;
+    text-align: left;
+    padding: 4px 6px;
+    color: #123b56;
+}
+table.grid td {
+    border: 1px solid #cfdae2;
+    padding: 4px 6px;
+    vertical-align: top;
+}
+table.nav {
+    width: 100%;
+    margin-top: 8px;
+    margin-bottom: 8px;
+    border-top: 1px solid #d6e6f2;
+    border-bottom: 1px solid #d6e6f2;
+}
+table.nav td {
+    font-size: 9pt;
+    padding: 4px;
+}
+.banner {
+    font-size: 9pt;
+    color: #145a86;
+    border-bottom: 2px solid #145a86;
+    padding-bottom: 4px;
+    margin-bottom: 10px;
+}
+.figure {
+    margin: 10px 0 16px 0;
+    padding: 8px;
+    border: 1px solid #d0dbe3;
+    background-color: #fafcfd;
+}
+.caption {
+    font-size: 9pt;
+    color: #555555;
+    margin-top: 4px;
+}
+.note {
+    background-color: #fff8e1;
+    border: 1px solid #e6c96b;
+    padding: 8px;
+    margin: 10px 0;
+}
+.footer {
+    margin-top: 24px;
+    border-top: 1px solid #d6e6f2;
+    padding-top: 6px;
+    font-size: 8.5pt;
+    color: #666666;
+}
+table.toc td {
+    padding: 3px 6px;
+    vertical-align: top;
+    border-bottom: 1px dotted #d0dbe3;
+}
+
+</style>
+<link rel="stylesheet" type="text/css" href="style.css">
+</head>
+<body>
+<div class="banner"><img src="img/logo.png" width="24" height="24" alt=""> <strong>DEVSimPy 6.0</strong> &mdash; DEVSimPy User Guide</div><table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Interface.html">&#8592; Previous: Main Window &amp; Interface</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="ModelCode.html">Next: Writing Model Code &#8594;</a></td></tr></table>
+<h1><font color="#145A86">Building DEVS Models</font></h1>
+<p class="lead">A DEVSimPy project is made of reusable model libraries and one or more diagrams. Diagrams are saved as <code>.dsp</code> files (or YAML for multi-agent extensions).</p>
+
+<h2><font color="#145A86">Model libraries</font></h2>
+<p>The <strong>Libraries</strong> panel shows the tree of available model libraries and models. Expand a library to see its models, then drag a model onto a diagram to instantiate it.</p>
+<ul>
+<li>Use the panel buttons (add, remove, refresh, help, sort) to manage libraries and refresh the list.</li>
+<li>Right-click a library to <strong>Add</strong> a model or sub-directory, <strong>Rename</strong>, <strong>Update</strong>, <strong>Edit</strong>, <strong>Export</strong>, <strong>Delete</strong>, view its <strong>Documentation</strong> or open <strong>Help</strong>.</li>
+<li>Right-click a model to edit its Python module, rename it, export it, update it, view its documentation or insert it into the current diagram.</li>
+<li>The top-level <strong>New/Import</strong> action creates a library or imports an existing model archive.</li>
+</ul>
+<p>DEVSimPy ships the <code>Domain</code> library, organised into folders such as <em>Basic</em>, <em>Collector</em>, <em>FSM</em>, <em>Generator</em> and <em>Web</em>. See <a href="LibrariesPlugins.html">Libraries &amp; Plugins</a> for details.</p>
+
+<h2><font color="#145A86">Creating a model with the wizard</font></h2>
+<p>Click the green <strong>+ New Model</strong> button on the toolbar or use the diagram context menu. The Model Generator wizard first asks which type of DEVS model to create.</p>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/model_wizard_type.png" width="420" alt="Model Generator wizard: type selection"><br><font size="2" color="#555555">The Model Generator wizard. Choose Atomic model, Coupled model, Input Port or Output Port.</font></td></tr></table>
+<h3><font color="#145A86">Atomic model</font></h3>
+<p>An atomic model page lets you set the label, behaviour category (<em>Default</em>, <em>Generator</em>, <em>Viewer</em>, <em>Collector</em>), number of input and output ports, the Python file implementation and the output <code>.amd</code> archive. The <strong>AI Prompt</strong> button can generate the Python code from a text description when an AI provider is configured.</p>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/model_wizard_atomic.png" width="420" alt="Atomic model wizard page"><br><font size="2" color="#555555">The Atomic Model (AMD) page. Choose a default Python file, an existing file, or let AI generate the behaviour.</font></td></tr></table>
+<h3><font color="#145A86">Coupled model</font></h3>
+<p>A coupled model page lets you set the label, input/output port counts, Python implementation and output archive. The <strong>AI Prompt</strong> button opens the AI Coupled Model assistant, which generates a structure (JSON and graphical preview) and can optionally create the atomic models.</p>
+<h3><font color="#145A86">Input and Output ports</font></h3>
+<p>Port creation pages let you choose an automatic ID or a label for a new <code>IPort</code> or <code>OPort</code>, which can then be used on coupled diagrams.</p>
+
+<h2><font color="#145A86">Editing diagrams</font></h2>
+<h3><font color="#145A86">Adding and connecting models</font></h3>
+<ul>
+<li>Drag a model from the Libraries panel onto the canvas, or use the canvas context menu.</li>
+<li>Each model exposes input and output ports. Drag from an output port to an input port to create a connection.</li>
+<li>Choose the connection drawing style from the toolbar: <em>Direct</em>, <em>Square</em>, <em>Linear</em> or <em>Curve</em>.</li>
+<li>Connections can be locked/unlocked, enabled/disabled for simulation, rotated or deleted from their context menu.</li>
+</ul>
+<h3><font color="#145A86">Selecting and editing a shape</font></h3>
+<p>Right-click a model to open its context menu: <strong>Edit</strong> (code), <strong>Log</strong>, <strong>Copy/Paste/Cut</strong>, <strong>Lock</strong>, <strong>Rotate</strong>, <strong>Rename</strong>, <strong>Connect to</strong>, <strong>Export</strong>, <strong>Disable</strong>, <strong>Delete</strong> and <strong>Properties</strong>. For a coupled model, <strong>Modify with AI...</strong> reopens the assistant that generated it, if AI was used.</p>
+<table class="figure" width="100%" border="1" bgcolor="#FAFCFD" cellpadding="6" cellspacing="0"><tr><td><img src="img/model_properties.png" width="360" alt="Properties dialog"><br><font size="2" color="#555555">Double-click a shape (or choose <strong>Properties</strong>) to edit its attributes and read its documentation.</font></td></tr></table>
+<p>Common attributes include <code>label</code>, <code>label_pos</code>, <code>pen</code>, <code>fill</code>, <code>font</code>, <code>image_path</code>, port counts, model-specific parameters and <code>python_path</code>. Edit a cell in the <em>Value</em> column and close the dialog to apply changes.</p>
+
+<h2><font color="#145A86">Diagram-level tools</font></h2>
+<ul>
+<li><strong>Add constants</strong> (<em>Diagram</em> menu) loads named constants shared by models in the diagram.</li>
+<li><strong>Priority</strong> (<code>F3</code>) opens the priority editor for the select function. It is available with the PyDEVS kernel; PyPDEVS handles concurrency in parallel.</li>
+<li><strong>Information</strong> shows a summary of models, ports and connections in the diagram.</li>
+<li><strong>Abstraction levels</strong> (toolbar <em>Level</em>, 0–20): level 0 is the base diagram; higher levels enable Downward/Upward Abstraction Managers (DAM/UAM) for hierarchical views.</li>
+<li><strong>Detach</strong> opens the current diagram in a separate frame; <strong>Perspectives</strong> saves panel layouts.</li>
+<li><strong>Debugger</strong> (<code>F4</code>) checks the DEVS master model before simulation. Fix any reported error before pressing <code>F5</code>.</li>
+</ul>
+
+<h2><font color="#145A86">Saving and importing</font></h2>
+<p>Use <strong>File &gt; Save</strong> or <strong>SaveAs</strong> to write a <code>.dsp</code> file. DEVSimPy can also import Python/PyDEVS models into a library, import YAML files, import XML SES specifications and open several <code>.dsp</code> files at once from the command line:</p>
+<table width="100%" border="1" bgcolor="#F4F6F8" cellpadding="5" cellspacing="0"><tr><td><pre>python devsimpy.py path/to/model.dsp
+python devsimpy.py "path/to/*.dsp"</pre></td></tr></table>
+<table class="nav" width="100%" cellpadding="4" cellspacing="0"><tr><td align="left"><a href="Interface.html">&#8592; Previous: Main Window &amp; Interface</a></td><td align="center"><a href="toc.html">Contents</a></td><td align="right"><a href="ModelCode.html">Next: Writing Model Code &#8594;</a></td></tr></table>
+<br><hr><font size="2" color="#666666">DEVSimPy 6.0 User Guide. Generated from HTML sources in devsimpy/doc/html/en.</font>
+</body>
+</html>
