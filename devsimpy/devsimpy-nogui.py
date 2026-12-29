@@ -1313,6 +1313,20 @@ def _find_plugin_files(repository):
 	return candidates
 
 
+def _is_valid_git_remote(url):
+	"""Return whether ``url`` is a supported remote git URL."""
+	parsed = urllib.parse.urlsplit(url)
+	scheme = parsed.scheme.lower()
+
+	if scheme in GIT_URL_SCHEMES:
+		if scheme == "file":
+			return bool(parsed.netloc or parsed.path)
+
+		return bool(parsed.netloc)
+
+	return not scheme and GIT_SCP_URL_PATTERN.fullmatch(url) is not None
+
+
 def _validate_git_url(url):
 	"""Return a validated git repository URL or local repository path."""
 	url = str(url or "").strip()
@@ -1325,15 +1339,7 @@ def _validate_git_url(url):
 	):
 		raise ValueError(_("Invalid git repository URL: {url}").format(url=url))
 
-	parsed = urllib.parse.urlsplit(url)
-	scheme = parsed.scheme.lower()
-
-	if scheme in GIT_URL_SCHEMES:
-		if (scheme == "file" and (parsed.netloc or parsed.path)) or (
-			scheme != "file" and parsed.netloc
-		):
-			return url
-	elif not scheme and GIT_SCP_URL_PATTERN.fullmatch(url):
+	if _is_valid_git_remote(url):
 		return url
 
 	local_path = _resolve_allowed_path(url, allow_temporary=True)
@@ -1356,13 +1362,16 @@ def _git_clone(url, destination):
 	environment["GIT_TERMINAL_PROMPT"] = "0"
 
 	try:
-		result = subprocess.run(
+		# The URL is validated and passed after "--" so it cannot be read as an
+		# option; subprocess runs without a shell.
+		result = subprocess.run(  # NOSONAR: URL is allowlist-validated and follows --
 			[git_executable, "clone", "--depth", "1", "--", url, destination],
 			capture_output=True,
 			text=True,
 			check=False,
 			timeout=GIT_CLONE_TIMEOUT,
 			env=environment,
+			shell=False,
 		)
 	except subprocess.TimeoutExpired as error:
 		raise RuntimeError(
