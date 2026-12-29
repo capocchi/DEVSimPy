@@ -89,6 +89,10 @@ _ = gettext.gettext
 #
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
 
+### Name of the user configuration file and its settings entry prefix.
+USER_CONFIG_FILENAME = ".devsimpy"
+SETTINGS_ENTRY_PREFIX = "settings="
+
 
 def serialize_date(obj):
 	if isinstance(obj, date):
@@ -255,7 +259,7 @@ def load_ai_settings():
 	from config import read_dev_sim_py_config_file_without_wx
 	from Utilities import GetUserConfigDir
 
-	config_path = os.path.join(GetUserConfigDir(), ".devsimpy")
+	config_path = os.path.join(GetUserConfigDir(), USER_CONFIG_FILENAME)
 
 	if not os.path.exists(config_path):
 		return False
@@ -724,7 +728,7 @@ def save_ai_settings():
 	"""
 	from Utilities import GetUserConfigDir
 
-	config_path = os.path.join(GetUserConfigDir(), ".devsimpy")
+	config_path = os.path.join(GetUserConfigDir(), USER_CONFIG_FILENAME)
 
 	if not os.path.exists(config_path):
 		raise FileNotFoundError(
@@ -738,7 +742,7 @@ def save_ai_settings():
 	settings = None
 
 	for index, line in enumerate(lines):
-		if line.strip().startswith("settings="):
+		if line.strip().startswith(SETTINGS_ENTRY_PREFIX):
 			try:
 				settings = ast.literal_eval(line.split("=", 1)[1].strip())
 			except (SyntaxError, ValueError) as error:
@@ -770,7 +774,7 @@ def save_ai_settings():
 	settings["PARAMS_IA"] = current_params
 
 	line_ending = "\r\n" if lines[settings_index].endswith("\r\n") else "\n"
-	lines[settings_index] = "settings=" + repr(settings) + line_ending
+	lines[settings_index] = SETTINGS_ENTRY_PREFIX + repr(settings) + line_ending
 
 	temp_path = config_path + ".tmp"
 
@@ -827,8 +831,16 @@ def handle_ai_arguments(args):
 #
 ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ## ##
 
-PLUGIN_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-IGNORED_PLUGIN_FILES = frozenset({"__init__.py", "setup.py", "conftest.py", "tests.py"})
+PLUGIN_NAME_PATTERN = re.compile(r"^[A-Za-z_]\w*$", re.ASCII)
+PLUGINS_INIT_FILENAME = "__init__.py"
+IGNORED_PLUGIN_FILES = frozenset(
+	{PLUGINS_INIT_FILENAME, "setup.py", "conftest.py", "tests.py"}
+)
+ACTIVE_PLUGINS_PREFIX = "active_plugins="
+GIT_URL_SCHEMES = frozenset({"file", "ftp", "ftps", "git", "http", "https", "ssh"})
+GIT_SCP_URL_PATTERN = re.compile(
+	r"^[A-Za-z0-9_.-]+@[A-Za-z0-9.-]+:[A-Za-z0-9_./~-]+$", re.ASCII
+)
 GIT_CLONE_TIMEOUT = 120
 
 
@@ -836,7 +848,7 @@ def _user_config_path():
 	"""Return the path of the user ``.devsimpy`` configuration file."""
 	from Utilities import GetUserConfigDir
 
-	return os.path.join(GetUserConfigDir(), ".devsimpy")
+	return os.path.join(GetUserConfigDir(), USER_CONFIG_FILENAME)
 
 
 def _read_user_settings():
@@ -849,7 +861,7 @@ def _read_user_settings():
 	try:
 		with open(config_path, encoding="utf-8", newline="") as stream:
 			for line in stream:
-				if line.strip().startswith("settings="):
+				if line.strip().startswith(SETTINGS_ENTRY_PREFIX):
 					settings = ast.literal_eval(line.split("=", 1)[1].strip())
 					return settings if isinstance(settings, dict) else {}
 	except (OSError, SyntaxError, ValueError):
@@ -895,8 +907,13 @@ def _plugin_config_path(name, directory=None):
 	return os.path.join(directory or plugins_directory(), f"{name}.cfg")
 
 
+def _plugin_not_found_error(name):
+	"""Return the error raised when ``name`` is not an installed plugin."""
+	return ValueError(_("Plugin not found: {name}").format(name=name))
+
+
 def _plugins_init_path(directory=None):
-	return os.path.join(directory or plugins_directory(), "__init__.py")
+	return os.path.join(directory or plugins_directory(), PLUGINS_INIT_FILENAME)
 
 
 def _read_registered_plugin_names(directory=None):
@@ -978,7 +995,7 @@ def _read_active_plugins():
 
 	with open(config_path, encoding="utf-8", newline="") as stream:
 		for line in stream:
-			if not line.strip().startswith("active_plugins="):
+			if not line.strip().startswith(ACTIVE_PLUGINS_PREFIX):
 				continue
 
 			value = line.split("=", 1)[1].strip()
@@ -1003,6 +1020,15 @@ def _read_active_plugins():
 	return []
 
 
+def _line_ending(line):
+	"""Return the line ending used by ``line``."""
+	if line.endswith("\r\n"):
+		return "\r\n"
+	if line.endswith("\n"):
+		return "\n"
+	return ""
+
+
 def _write_active_plugins(active_plugins):
 	"""Write the active plugins list in ``.devsimpy`` preserving other entries."""
 	config_path = _user_config_path()
@@ -1016,13 +1042,12 @@ def _write_active_plugins(active_plugins):
 		lines = stream.readlines()
 
 	line_ending = "\r\n" if any(line.endswith("\r\n") for line in lines) else "\n"
-	entry = "active_plugins=" + repr(list(active_plugins)) + line_ending
+	entry = ACTIVE_PLUGINS_PREFIX + repr(list(active_plugins)) + line_ending
 	replaced = False
 
 	for index, line in enumerate(lines):
-		if line.strip().startswith("active_plugins="):
-			existing_ending = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
-			lines[index] = entry[: -len(line_ending)] + existing_ending
+		if line.strip().startswith(ACTIVE_PLUGINS_PREFIX):
+			lines[index] = entry[: -len(line_ending)] + _line_ending(line)
 			replaced = True
 			break
 
@@ -1050,7 +1075,7 @@ def list_plugins():
 
 	if os.path.isdir(directory):
 		for entry in os.listdir(directory):
-			if entry.endswith(".py") and entry != "__init__.py" and not entry.startswith("_"):
+			if entry.endswith(".py") and entry != PLUGINS_INIT_FILENAME and not entry.startswith("_"):
 				names.add(entry[:-3])
 
 	plugins = []
@@ -1084,7 +1109,7 @@ def activate_plugin(name):
 	directory = plugins_directory()
 
 	if not os.path.isfile(_plugin_path(name, directory)):
-		raise ValueError(_("Plugin not found: {name}").format(name=name))
+		raise _plugin_not_found_error(name)
 
 	active_plugins = _read_active_plugins()
 
@@ -1103,7 +1128,7 @@ def deactivate_plugin(name):
 	active_plugins = _read_active_plugins()
 
 	if name not in active_plugins and not os.path.isfile(_plugin_path(name)):
-		raise ValueError(_("Plugin not found: {name}").format(name=name))
+		raise _plugin_not_found_error(name)
 
 	if name in active_plugins:
 		active_plugins.remove(name)
@@ -1136,15 +1161,39 @@ def _parse_plugin_cfg(path):
 	return settings
 
 
-def configure_plugin(name, config_file):
-	"""Install ``config_file`` as the ``<plugin>.cfg`` file of a plugin."""
-	name = _validate_plugin_name(name)
-	directory = plugins_directory()
+def _resolve_allowed_path(path, allow_temporary=False):
+	"""Return the resolved path when inside the working, home or allowed directory."""
+	expanded = os.path.abspath(os.path.expanduser(str(path or "").strip()))
+	resolved = os.path.realpath(expanded)
+	allowed_roots = [
+		os.path.realpath(os.getcwd()),
+		os.path.realpath(os.path.expanduser("~")),
+	]
 
-	if not os.path.isfile(_plugin_path(name, directory)):
-		raise ValueError(_("Plugin not found: {name}").format(name=name))
+	if allow_temporary:
+		allowed_roots.append(os.path.realpath(tempfile.gettempdir()))
 
-	source = os.path.abspath(os.path.expanduser(str(config_file or "").strip()))
+	for allowed_root in allowed_roots:
+		try:
+			if os.path.commonpath([resolved, allowed_root]) == allowed_root:
+				return resolved
+		except ValueError:
+			continue
+
+	return None
+
+
+def _validate_config_file_path(config_file):
+	"""Return the allowed absolute path of a plugin ``.cfg`` file."""
+	source = _resolve_allowed_path(config_file, allow_temporary=True)
+
+	if source is None:
+		raise ValueError(
+			_(
+				"Configuration file must be inside the working, home or "
+				"temporary directory: {path}"
+			).format(path=config_file)
+		)
 
 	if not source.lower().endswith(".cfg"):
 		raise ValueError(
@@ -1156,9 +1205,21 @@ def configure_plugin(name, config_file):
 			_("Configuration file not found: {path}").format(path=source)
 		)
 
-	settings = _parse_plugin_cfg(source)
+	return source
+
+
+def configure_plugin(name, config_file):
+	"""Install ``config_file`` as the ``<plugin>.cfg`` file of a plugin."""
+	name = _validate_plugin_name(name)
+	directory = plugins_directory()
+
+	if not os.path.isfile(_plugin_path(name, directory)):
+		raise _plugin_not_found_error(name)
+
+	source = _validate_config_file_path(config_file)
 	target = _plugin_config_path(name, directory)
 	shutil.copyfile(source, target)
+	settings = _parse_plugin_cfg(target)
 
 	return {"plugin": name, "config_path": target, "settings": settings}
 
@@ -1173,7 +1234,7 @@ def delete_plugin(name):
 	registered = name in _read_registered_plugin_names(directory)
 
 	if not os.path.isfile(module_path) and name not in active_plugins and not registered:
-		raise ValueError(_("Plugin not found: {name}").format(name=name))
+		raise _plugin_not_found_error(name)
 
 	removed = []
 
@@ -1252,8 +1313,40 @@ def _find_plugin_files(repository):
 	return candidates
 
 
+def _validate_git_url(url):
+	"""Return a validated git repository URL or local repository path."""
+	url = str(url or "").strip()
+
+	if not url:
+		raise ValueError(_("A git repository URL is required."))
+
+	if url.startswith("-") or any(
+		char.isspace() or ord(char) < 32 for char in url
+	):
+		raise ValueError(_("Invalid git repository URL: {url}").format(url=url))
+
+	parsed = urllib.parse.urlsplit(url)
+	scheme = parsed.scheme.lower()
+
+	if scheme in GIT_URL_SCHEMES:
+		if (scheme == "file" and (parsed.netloc or parsed.path)) or (
+			scheme != "file" and parsed.netloc
+		):
+			return url
+	elif not scheme and GIT_SCP_URL_PATTERN.fullmatch(url):
+		return url
+
+	local_path = _resolve_allowed_path(url, allow_temporary=True)
+
+	if local_path is not None and os.path.isdir(local_path):
+		return local_path
+
+	raise ValueError(_("Invalid git repository URL: {url}").format(url=url))
+
+
 def _git_clone(url, destination):
 	"""Clone a git repository into ``destination``."""
+	url = _validate_git_url(url)
 	git_executable = shutil.which("git")
 
 	if not git_executable:
@@ -1290,11 +1383,7 @@ def _git_clone(url, destination):
 
 def install_plugin_from_git(url):
 	"""Install the plugin files found in a git repository."""
-	url = str(url or "").strip()
-
-	if not url:
-		raise ValueError(_("A git repository URL is required."))
-
+	url = _validate_git_url(url)
 	directory = plugins_directory()
 
 	if not os.path.isdir(directory):
@@ -1541,21 +1630,9 @@ def load_ai_ses_file(path):
 		raise ValueError(_("SES file '{path}' does not exist.").format(path=path))
 
 	### Restrict reads to the working directory or the user's home directory.
-	resolved_path = os.path.realpath(path)
-	allowed_roots = (
-		os.path.realpath(os.getcwd()),
-		os.path.realpath(os.path.expanduser("~")),
-	)
-	allowed = False
-	for allowed_root in allowed_roots:
-		try:
-			if os.path.commonpath([resolved_path, allowed_root]) == allowed_root:
-				allowed = True
-				break
-		except ValueError:
-			continue
+	resolved_path = _resolve_allowed_path(path)
 
-	if not allowed:
+	if resolved_path is None:
 		raise ValueError(
 			_("SES file '{path}' is outside the allowed directories.").format(
 				path=path
