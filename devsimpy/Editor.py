@@ -5254,7 +5254,12 @@ class BlockBase:
 		model = state["model"]
 
 		### delete all tab on notebook
-		while self.nb.GetPageCount():
+		### remove pages after the first one before it: this avoids showing an
+		### auxiliary page (such as the state machine tab) while its neighbours
+		### are deleted, which can crash wxPython in the page visibility handler
+		while self.nb.GetPageCount() > 1:
+			self.nb.DeletePage(1)
+		if self.nb.GetPageCount():
 			self.nb.DeletePage(0)
 
 		### add behavioral code

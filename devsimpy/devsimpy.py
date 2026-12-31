@@ -162,6 +162,7 @@ from PropPanel import PropPanel
 from ControlNotebook import ControlNotebook
 from DiagramNotebook import DiagramNotebook
 from Editor import GetEditor
+from AIDiagramAgent import AIDiagramAgentPanel
 from YAMLExportGUI import YAMLExportGUI
 from wxPyMail import SendMailWx
 from XMLModule import getDiagramFromXMLSES
@@ -373,25 +374,50 @@ class MainApplication(wx.Frame):
 			.MaximizeButton(True),
 		)
 
+		### AI diagram agent panel
+		self.ai_agent_panel = AIDiagramAgentPanel(self, main_window=self)
+
+		self._mgr.AddPane(
+			self.ai_agent_panel,
+			aui.AuiPaneInfo()
+			.Name("ai_agent")
+			.Hide()
+			.Caption("AI Diagram Agent")
+			.FloatingSize(wx.Size(360, 480))
+			.CloseButton(True)
+			.MaximizeButton(True),
+		)
+
 		self._mgr.GetPane("nb1").Show().Left().Layer(0).Row(0).Position(0).BestSize(
 			wx.Size(280, -1)
 		).MinSize(wx.Size(250, -1))
-		self._mgr.GetPane("nb2").Show().Center().Layer(0).Row(1).Position(0)
+		self._mgr.GetPane("nb2").Show().Center().Layer(0).Row(0).Position(0)
 		self._mgr.GetPane("shell").Bottom().Layer(0).Row(0).Position(0).BestSize(
 			wx.Size(-1, 100)
 		).MinSize(wx.Size(-1, 120))
 		self._mgr.GetPane("editor").Right().Layer(0).Row(0).Position(0).BestSize(
 			wx.Size(280, -1)
 		).MinSize(wx.Size(250, -1))
+		self._mgr.GetPane("ai_agent").Right().Layer(0).Row(0).Position(1).BestSize(
+			wx.Size(320, -1)
+		).MinSize(wx.Size(260, -1))
 
 		# "commit" all changes made to FrameManager (warning always before the MakeMenu)
 		# Set MAIN_WINDOW for AI session storage
 		import builtins
 		builtins.MAIN_WINDOW = self
-		self._mgr.Update()
+		### restore the docking layout and open views from the previous session
+		if not self.RestoreLayoutProfile():
+			self._mgr.Update()
 
 		self.MakeMenu()
 		self.MakeToolBar()
+		self.SyncViewMenuChecks()
+		try:
+			if self._mgr.GetPane("editor").IsShown():
+				self.LinkMGR()
+		except Exception:  # noqa: S110
+			pass
 
 		try:
 			pub.subscribe(self.OnProfileSaved, "profile.saved")
@@ -1117,6 +1143,10 @@ class MainApplication(wx.Frame):
 		"""Return editor panel (rigth)"""
 		return self.editor
 
+	def GetAIDiagramAgentPanel(self):
+		"""Return the AI diagram agent panel."""
+		return self.ai_agent_panel
+
 	def OnDirectConnector(self, event):
 		"""For direct connector, the event is binded to all connector button. So, we need to check which button has been pressed and toggle it."""
 		toolbar = event.GetEventObject()
@@ -1152,7 +1182,7 @@ class MainApplication(wx.Frame):
 		"""Close pane has been invoked."""
 		caption = event.GetPane().caption
 
-		if caption in ["Control", "Editor", "Shell"]:
+		if caption in ["Control", "Editor", "Shell", "AI Diagram Agent"]:
 			msg = _("You realy want to close this pane?")
 			dlg = wx.MessageDialog(
 				self, msg, _("Question"), wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION
@@ -1168,6 +1198,8 @@ class MainApplication(wx.Frame):
 					menuItemList.append(menu_bar.FindItemById(Menu.ID_SHOW_SHELL))
 				elif caption == "Editor":
 					menuItemList.append(menu_bar.FindItemById(Menu.ID_SHOW_EDITOR))
+				elif caption == "AI Diagram Agent":
+					menuItemList.append(menu_bar.FindItemById(Menu.ID_SHOW_AI_AGENT))
 				else:
 					menuItemList.append(menu_bar.FindItemById(Menu.ID_SHOW_LIB))
 					menuItemList.append(menu_bar.FindItemById(Menu.ID_SHOW_PROP))
@@ -1370,6 +1402,71 @@ class MainApplication(wx.Frame):
 		self.cfg.Write("perspectives", str(self.perspectives))
 		self.cfg.Flush()
 
+	@staticmethod
+	def SanitizeLayoutPerspective(layout):
+		"""Return a layout string with the center pane geometry normalized."""
+		if not layout:
+			return layout
+		segments = layout.split("|")
+		for index, segment in enumerate(segments):
+			if segment.startswith("name=nb2;"):
+				segment = re.sub(r"\blayer=\d+", "layer=0", segment)
+				segment = re.sub(r"\brow=\d+", "row=0", segment)
+				segment = re.sub(r"\bpos=\d+", "pos=0", segment)
+				segments[index] = segment
+				break
+		return "|".join(segments)
+
+	def RestoreLayoutProfile(self):
+		"""Restore the docking layout and open views saved at last exit.
+
+		Returns True when a saved layout was applied.
+		"""
+		try:
+			layout = self.cfg.Read("layout") if self.cfg.Exists("layout") else ""
+		except Exception:
+			layout = ""
+		if not layout:
+			return False
+		layout = self.SanitizeLayoutPerspective(layout)
+		try:
+			restored = self._mgr.LoadPerspective(layout)
+		except Exception:
+			return False
+		if not restored:
+			return False
+		self._mgr.Update()
+		return True
+
+	def SaveLayoutProfile(self):
+		"""Persist the current docking layout and open views."""
+		try:
+			layout = self.SanitizeLayoutPerspective(self._mgr.SavePerspective())
+			self.cfg.Write("layout", layout)
+			self.cfg.Flush()
+		except Exception as error:
+			sys.stderr.write(f"Unable to save layout: {error}\n")
+
+	def SyncViewMenuChecks(self):
+		"""Align Show menu check marks with the restored pane visibility."""
+		menu_bar = self.GetMenuBar()
+		if menu_bar is None or not hasattr(self, "_mgr"):
+			return
+		panes = {
+			Menu.ID_SHOW_SHELL: "shell",
+			Menu.ID_SHOW_EDITOR: "editor",
+			Menu.ID_SHOW_AI_AGENT: "ai_agent",
+		}
+		for item_id, pane_name in panes.items():
+			item = menu_bar.FindItemById(item_id)
+			if item is None:
+				continue
+			try:
+				shown = bool(self._mgr.GetPane(pane_name).IsShown())
+			except Exception:  # noqa: S112
+				continue
+			item.Check(shown)
+
 	def SaveUserSettings(self):
 		"""Save the specific builtin variable into the config file"""
 		self.cfg.Write("settings", str(eval("self.GetCurrentUserSetting()")))
@@ -1412,6 +1509,7 @@ class MainApplication(wx.Frame):
 			### Save process
 			self.SaveLibraryProfile()
 			self.SavePerspectiveProfile()
+			self.SaveLayoutProfile()
 			self.SaveUserSettings()
 			self.SavePosition()
 			self.SaveSize()
@@ -1883,6 +1981,16 @@ class MainApplication(wx.Frame):
 	###
 	def OnSaveAsFile(self, event):
 		"""Save file menu as has been selected."""
+		return self.SaveDiagramAs(event=event)
+
+	def SaveDiagramAs(self, event=None, path=None, notify=True):
+		"""Save the active diagram under a new name.
+
+		When *path* is given, the file dialog is skipped and the diagram is
+		saved at the resolved path (defaulting to the ``.dsp`` extension).
+		Otherwise the standard Save As dialog is displayed. Returns the saved
+		path on success or ``None`` when cancelled or when saving fails.
+		"""
 
 		currentPage = self.nb2.GetCurrentPage()
 
@@ -1891,37 +1999,42 @@ class MainApplication(wx.Frame):
 
 		diagram = copy.deepcopy(currentPage.GetDiagram())
 
-		### options building
-		msg = "DEVSimPy files (*.dsp)|*.dsp|"
-		if YAML_IMPORT:  # type: ignore  # noqa: F821
-			msg += "YAML files (*.yaml)|*.yaml|"
-		msg += "JSON files (*.json)|*.json|"
-		msg += "XML files (*.xml)|*.xml|All files (*)|*)"
+		if path is None:
+			### options building
+			msg = "DEVSimPy files (*.dsp)|*.dsp|"
+			if YAML_IMPORT:  # type: ignore  # noqa: F821
+				msg += "YAML files (*.yaml)|*.yaml|"
+			msg += "JSON files (*.json)|*.json|"
+			msg += "XML files (*.xml)|*.xml|All files (*)|*)"
 
-		wcd = _(msg)
+			wcd = _(msg)
 
-		home = self.home or os.path.dirname(diagram.last_name_saved)
+			home = self.home or os.path.dirname(diagram.last_name_saved)
 
-		if not home:
-			if self.openFileList == [""] * NB_OPENED_FILE:  # type: ignore  # noqa: F821
-				home = DEVSIMPY_PACKAGE_PATH  # type: ignore  # noqa: F821
-			else:
-				home = self.home or os.path.dirname(self.openFileList[0])
+			if not home:
+				if self.openFileList == [""] * NB_OPENED_FILE:  # type: ignore  # noqa: F821
+					home = DEVSIMPY_PACKAGE_PATH  # type: ignore  # noqa: F821
+				else:
+					home = self.home or os.path.dirname(self.openFileList[0])
 
-		save_dlg = wx.FileDialog(
-			self,
-			message=_("Save file as..."),
-			defaultDir=home,
-			defaultFile=os.path.basename(diagram.last_name_saved),
-			wildcard=wcd,
-			style=wx.SAVE | wx.OVERWRITE_PROMPT,
-		)
+			save_dlg = wx.FileDialog(
+				self,
+				message=_("Save file as..."),
+				defaultDir=home,
+				defaultFile=os.path.basename(diagram.last_name_saved),
+				wildcard=wcd,
+				style=wx.SAVE | wx.OVERWRITE_PROMPT,
+			)
 
-		if save_dlg.ShowModal() == wx.ID_OK:
+			if save_dlg.ShowModal() != wx.ID_OK:
+				save_dlg.Destroy()
+				return None
+
 			path = os.path.normpath(save_dlg.GetPath())
 			ext = os.path.splitext(path)[-1]
 			file_name = save_dlg.GetFilename()
 			wcd_i = save_dlg.GetFilterIndex()
+			save_dlg.Destroy()
 
 			### add extention depending on the wcd (default .dsp)
 			if ext == "":
@@ -1938,34 +2051,57 @@ class MainApplication(wx.Frame):
 					path = f"{path}.json"
 				elif wcd_i == 2:
 					path = f"{path}.xml"
+		else:
+			raw_path = str(path).strip()
+			if not raw_path:
+				return None
 
-			### diagram preparation
-			label = os.path.splitext(file_name)[0]
-			diagram.LoadConstants(label)
-			last_name_saved = diagram.last_name_saved
-			diagram.last_name_saved = path
-			diagram.modify = False
+			raw_path = os.path.expanduser(raw_path)
+			if not os.path.isabs(raw_path):
+				base = ""
+				if getattr(diagram, "last_name_saved", ""):
+					base = os.path.dirname(
+						os.path.abspath(diagram.last_name_saved)
+					)
+				if not base:
+					base = self.home or os.getcwd()
+				raw_path = os.path.join(base, raw_path)
 
-			### save in a new file
-			if Container.Diagram.SaveFile(diagram, path):
+			path = os.path.normpath(os.path.abspath(raw_path))
+			if not os.path.splitext(path)[1]:
+				path = f"{path}.dsp"
+			file_name = os.path.basename(path)
+
+		### diagram preparation
+		label = os.path.splitext(file_name)[0]
+		diagram.LoadConstants(label)
+		last_name_saved = diagram.last_name_saved
+		diagram.last_name_saved = path
+		diagram.modify = False
+
+		### save in a new file
+		if Container.Diagram.SaveFile(diagram, path):
+			if event is not None:
 				### if OnSaveAs invocked from DetahcedFrame, we update the title
 				df = self.GetWindowByEvent(event)
 				if isinstance(df, DetachedFrame):
 					df.SetTitle(label)
 
-				if last_name_saved == "":
-					self.nb2.SetPageText(self.nb2.GetSelection(), label)
-					currentPage.SetDiagram(diagram)
-				else:
-					self.nb2.AddEditPage(label, diagram)
-
-				### enable save button on status bar
-				tb = self.GetToolBar()
-				tb.EnableTool(Menu.ID_SAVE, diagram.modify)
+			if last_name_saved == "":
+				self.nb2.SetPageText(self.nb2.GetSelection(), label)
+				currentPage.SetDiagram(diagram)
 			else:
-				wx.MessageBox(_("Error saving file."), _("Error"), wx.OK | wx.ICON_ERROR)
+				self.nb2.AddEditPage(label, diagram)
 
-		save_dlg.Destroy()
+			### enable save button on status bar
+			tb = self.GetToolBar()
+			if tb is not None:
+				tb.EnableTool(Menu.ID_SAVE, diagram.modify)
+			return path
+
+		if notify:
+			wx.MessageBox(_("Error saving file."), _("Error"), wx.OK | wx.ICON_ERROR)
+		return None
 
 	def OnImportXMLSES(self, event):
 
@@ -2599,6 +2735,15 @@ class MainApplication(wx.Frame):
 		menu = self.GetMenuBar().FindItemById(evt.GetId())
 		mgr = self.GetMGR()
 		mgr.GetPane("shell").Show(menu.IsChecked())
+		mgr.Update()
+
+	###
+	def OnShowAIAgent(self, evt):
+		"""AI diagram agent view menu has been pressed."""
+
+		menu = self.GetMenuBar().FindItemById(evt.GetId())
+		mgr = self.GetMGR()
+		mgr.GetPane("ai_agent").Show(menu.IsChecked())
 		mgr.Update()
 
 	###

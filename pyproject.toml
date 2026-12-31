@@ -85,6 +85,7 @@ packages = ["devsimpy"]
 
 [project.optional-dependencies]
 gui = ["spyder"]
+voice = ["SpeechRecognition>=3.10", "sounddevice>=0.4"]
 
 [tool.ruff]
 line-length = 100

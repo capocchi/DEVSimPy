@@ -37,6 +37,10 @@ openai
 ollama
 pydantic
 
+# AI voice input (optional, used by the AI Diagram Agent panel)
+SpeechRecognition>=3.10
+sounddevice>=0.4
+
 # Documents
 pypdf
 msgpack

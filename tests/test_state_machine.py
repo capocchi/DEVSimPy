@@ -225,7 +225,15 @@ class _Subject:
         return {"model": self.model}
 
 
+### rebuilding while the code tab is current must not show the state machine
+### tab during the page deletion (it crashes wxPython in the visibility handler)
+editor.nb.SetSelection(0)
+show_events = []
+panel.Bind(
+    wx.EVT_SHOW, lambda event: (show_events.append(event.IsShown()), event.Skip())
+)
 editor.update(_Subject(other_component))
+assert True not in show_events, show_events
 
 titles = [editor.nb.GetPageText(index) for index in range(editor.nb.GetPageCount())]
 assert state_machine.TAB_TITLE in titles, titles

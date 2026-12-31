@@ -75,6 +75,7 @@ ID_SHOW_SIM = wx.NewIdRef()
 ID_SHOW_PROP = wx.NewIdRef()
 ID_SHOW_LIB = wx.NewIdRef()
 ID_SHOW_EDITOR = wx.NewIdRef()
+ID_SHOW_AI_AGENT = wx.NewIdRef()
 ID_SHOW_TOOLBAR = wx.NewIdRef()
 
 
@@ -472,12 +473,19 @@ class ShowMenu(Menu):
 		self.menu.Append(ID_SHOW_SHELL, _("Shell"), _("Show Python Shell console"), wx.ITEM_CHECK)
 		self.menu.Append(ID_SHOW_TOOLBAR, _("Tools Bar"), _("Show icons tools bar"), wx.ITEM_CHECK)
 		self.menu.Append(ID_SHOW_EDITOR, _("Editor"), _("Show editor tab"), wx.ITEM_CHECK)
+		self.menu.Append(
+			ID_SHOW_AI_AGENT,
+			_("AI Diagram Agent"),
+			_("Show AI diagram agent panel"),
+			wx.ITEM_CHECK,
+		)
 
 		self.menu.Check(ID_SHOW_SHELL, False)
 		self.menu.Check(ID_SHOW_SIM, False)
 		self.menu.Check(ID_SHOW_PROP, True)
 		self.menu.Check(ID_SHOW_LIB, True)
 		self.menu.Check(ID_SHOW_EDITOR, False)
+		self.menu.Check(ID_SHOW_AI_AGENT, False)
 		self.menu.Check(ID_SHOW_TOOLBAR, True)
 
 		parent.Bind(wx.EVT_MENU, parent.OnShowShell, id=ID_SHOW_SHELL)
@@ -485,6 +493,7 @@ class ShowMenu(Menu):
 		parent.Bind(wx.EVT_MENU, parent.OnShowProperties, id=ID_SHOW_PROP)
 		parent.Bind(wx.EVT_MENU, parent.OnShowLibraries, id=ID_SHOW_LIB)
 		parent.Bind(wx.EVT_MENU, parent.OnShowEditor, id=ID_SHOW_EDITOR)
+		parent.Bind(wx.EVT_MENU, parent.OnShowAIAgent, id=ID_SHOW_AI_AGENT)
 		parent.Bind(wx.EVT_MENU, parent.OnShowToolBar, id=ID_SHOW_TOOLBAR)
 
 
