@@ -138,6 +138,13 @@ class ExperimentalFramePreviewFrame(wx.Frame):
 			main_sizer.Add(self.error_label, 1, wx.EXPAND | wx.ALL, 8)
 
 		footer = wx.BoxSizer(wx.HORIZONTAL)
+		self.hint_label = wx.StaticText(
+			self,
+			label=_(
+				"Drag a model to move it; drag the background to pan the diagram."
+			),
+		)
+		footer.Add(self.hint_label, 0, wx.ALIGN_CENTER_VERTICAL)
 		footer.AddStretchSpacer(1)
 		self.close_button = wx.Button(self, wx.ID_CLOSE, _("Close"))
 		self.close_button.Bind(wx.EVT_BUTTON, self._on_close)

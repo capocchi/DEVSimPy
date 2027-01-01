@@ -393,6 +393,30 @@ def test_atomic_payload_is_normalized_before_validation():
 	print("OK test_atomic_payload_is_normalized_before_validation")
 
 
+def test_code_generation_history_is_bounded():
+	adapter = make_adapter(FakeClient())
+	history = [{"role": "system", "content": "base rules"}]
+	for index in range(10):
+		history.append(
+			{"role": "user", "content": f"user {index} " + "x" * 80}
+		)
+		history.append(
+			{"role": "assistant", "content": f"assistant {index} " + "y" * 80}
+		)
+
+	trimmed = adapter._trim_code_history(history, max_chars=600)
+
+	assert trimmed[0] == {"role": "system", "content": "base rules"}
+	assert trimmed[-1]["content"].startswith("assistant 9")
+	assert "user 0" not in " ".join(
+		item["content"] for item in trimmed
+	)
+	total = sum(len(item["content"]) for item in trimmed)
+	assert total <= 600
+	assert adapter._trim_code_history(history[:2], max_chars=600) == history[:2]
+	print("OK test_code_generation_history_is_bounded")
+
+
 ### Main ----------------------------------------------------------------
 if __name__ == "__main__":
 	test_request_uses_json_schema()
@@ -407,5 +431,6 @@ if __name__ == "__main__":
 	test_validation_error_is_reported()
 	test_file_attachments_supported()
 	test_atomic_payload_is_normalized_before_validation()
+	test_code_generation_history_is_bounded()
 
 	print("\nAll tests passed!")

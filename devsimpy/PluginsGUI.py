@@ -395,6 +395,10 @@ class GeneralPluginsList(CheckListCtrl):
 		self.mainW.cfg.Write("active_plugins", str(pluginsList))
 		self.mainW.cfg.Flush()
 
+		refresh = getattr(self.mainW, "RefreshPluginMenus", None)
+		if callable(refresh):
+			refresh()
+
 
 class BlockPluginsList(CheckListCtrl):
 	"""Class for populate CheckListCtrl with Block plug-ins stored compressed python file (in .amd or .cmd)"""

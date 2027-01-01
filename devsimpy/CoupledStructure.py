@@ -2326,6 +2326,16 @@ def _write_generated_archive(
 		zf.writestr(python_entry, code)
 		zf.writestr("DEVSimPyModel.dat", payload)
 
+	### The archive can be written again with the generated code of the
+	### same submodel: drop the stale zipimport directory cache.
+	try:
+		import ZipManager
+
+		ZipManager.Zip.ClearCache(archive)
+	except Exception:  # noqa: S110
+		### ZipManager is optional (self-test / standalone usage)
+		pass
+
 
 def _prepare_generated_submodel(submodel, base_dir, coupled_stem):
 	"""Materialise a generated submodel as ``<Coupled>_<Label>.amd``.

@@ -25,6 +25,7 @@ from ApplicationController import TestApp
 import wx
 
 import AIDiagramAgent as agent_module
+import AtomicModelValidator as validator
 import Container
 import CoupledStructure
 import Menu
@@ -68,6 +69,33 @@ def wait_until_idle(panel, timeout=5.0):
 		time.sleep(0.01)
 	wx.GetApp().Yield(True)
 	assert not panel._busy, "AI diagram agent request did not finish"
+
+
+class FakeGenerationAdapter:
+	"""Adapter stand-in implementing the atomic model generation API."""
+
+	def __init__(self, class_name="AgentGeneratedModel"):
+		self.class_name = class_name
+		self.ready = False
+		self.json_prompts = []
+		self.code_prompts = []
+
+	def ensure_ready(self):
+		self.ready = True
+
+	def generate_model_json(self, prompt, on_token=None, stop_event=None):
+		self.json_prompts.append(prompt)
+		return {
+			"specifications": {
+				"model_name": self.class_name,
+				"input_port": 1,
+				"output_port": 1,
+			}
+		}
+
+	def generate_model_code(self, model_json, on_token=None, stop_event=None):
+		self.code_prompts.append(model_json)
+		return MODEL_TEMPLATE.format(name=self.class_name)
 
 
 class FakeAdapter:
@@ -292,6 +320,8 @@ def test_describe_diagram_and_system_prompt():
 	assert "connect" in prompt
 	assert '"action": "simulate"' in prompt
 	assert '"action": "save_as"' in prompt
+	assert 'absent from "Available models"' in prompt
+	assert "Experimental Frame" in prompt
 	assert '"secret":' not in prompt
 	assert "python_path" not in prompt
 
@@ -414,9 +444,12 @@ def test_diagram_agent_adds_connects_moves_and_removes_models():
 		assert missing_port[0]["ok"] is False
 		assert "output port 4" in missing_port[0]["detail"]
 
-		unknown_model = agent.execute_actions(
-			[{"action": "add_model", "model": "NoSuchModel", "label": "Ghost"}]
-		)
+		with unittest.mock.patch.object(
+			agent_module, "_create_generation_adapter", return_value=None
+		):
+			unknown_model = agent.execute_actions(
+				[{"action": "add_model", "model": "NoSuchModel", "label": "Ghost"}]
+			)
 		assert unknown_model[0]["ok"] is False
 		assert "catalog" in unknown_model[0]["detail"]
 		assert len(
@@ -456,6 +489,384 @@ def test_diagram_agent_adds_connects_moves_and_removes_models():
 		)
 		assert missing_label[0]["ok"] is False
 	finally:
+		if frame is not None:
+			frame.Destroy()
+		shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def test_atomic_model_generation_prompt_and_identifiers():
+	assert (
+		agent_module._safe_model_identifier("My model-1") == "My_model_1"
+	)
+	assert agent_module._safe_model_identifier("1stModel") == "_1stModel"
+	assert agent_module._safe_model_identifier("") == "GeneratedModel"
+
+	prompt = agent_module.build_atomic_model_generation_prompt(
+		"Pulse Counter",
+		description="Count incoming pulses.",
+		inputs=2,
+		outputs=1,
+	)
+	assert "Pulse_Counter" in prompt
+	assert "2 input port(s) and 1 output port(s)" in prompt
+	assert "Count incoming pulses." in prompt
+
+	repair = agent_module.build_atomic_model_repair_prompt(
+		"request", "class Broken: pass", "simulation failed"
+	)
+	assert "simulation failed" in repair
+	assert "class Broken: pass" in repair
+	assert "Experimental Frame" in repair
+
+	parsed = agent_module.parse_agent_response(
+		{
+			"message": "Add a custom model",
+			"actions": [
+				{
+					"action": "add_model",
+					"model": "CustomModel",
+					"label": "Custom",
+					"description": "Emit one event per second.",
+					"inputs": 0,
+					"outputs": 2,
+				}
+			],
+		}
+	)
+	action = parsed["actions"][0]
+	assert action["description"] == "Emit one event per second."
+	assert action["inputs"] == 0
+	assert action["outputs"] == 2
+
+
+def test_diagram_agent_generates_missing_model_via_factory():
+	temp_dir = tempfile.mkdtemp(prefix="devsimpy_ai_agent_generated_")
+	frame = None
+	try:
+		class_name = "AgentFreshModel"
+		archive = os.path.join(temp_dir, f"{class_name}.amd")
+		CoupledStructure._write_generated_archive(
+			archive,
+			f"{class_name}.py",
+			MODEL_TEMPLATE.format(name=class_name),
+		)
+		calls = []
+
+		def factory(**kwargs):
+			calls.append(kwargs)
+			return {
+				"name": kwargs["model_name"],
+				"model": class_name,
+				"kind": "atomic",
+				"python_path": os.path.join(archive, f"{class_name}.py"),
+				"archive": archive,
+				"inputs": kwargs["inputs"],
+				"outputs": kwargs["outputs"],
+			}
+
+		frame = make_diagram_frame()
+		canvas = frame.canvas
+		agent = agent_module.DiagramAgent(
+			canvas, catalog=[], model_factory=factory
+		)
+		results = agent.execute_actions(
+			[
+				{
+					"action": "add_model",
+					"model": "AgentFreshModel",
+					"label": "Fresh",
+					"description": "Generate one event.",
+					"inputs": 0,
+					"outputs": 1,
+					"x": 130,
+					"y": 90,
+				}
+			]
+		)
+		assert results[0]["ok"] is True, results
+		assert "Experimental Frame" in results[0]["detail"]
+		assert "Created model 'AgentFreshModel'" in results[0]["detail"]
+		assert calls == [
+			{
+				"model_name": "AgentFreshModel",
+				"description": "Generate one event.",
+				"inputs": 0,
+				"outputs": 1,
+			}
+		]
+		blocks = [
+			shape
+			for shape in canvas.GetDiagram().GetShapeList()
+			if isinstance(shape, Container.Block)
+		]
+		assert [block.label for block in blocks] == ["Fresh"]
+		assert blocks[0].input == 0
+		assert blocks[0].output == 1
+		assert agent.catalog[-1]["generated"] is True
+
+		failing = agent_module.DiagramAgent(
+			canvas,
+			catalog=[],
+			generation_errors={
+				"badmodel": (
+					"Model 'BadModel' is not in the available model catalog "
+					"and could not be generated: validation failed"
+				)
+			},
+		)
+		failed = failing.execute_actions(
+			[{"action": "add_model", "model": "BadModel", "label": "Bad"}]
+		)
+		assert failed[0]["ok"] is False
+		assert "validation failed" in failed[0]["detail"]
+	finally:
+		if frame is not None:
+			frame.Destroy()
+		shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def test_generate_atomic_model_entry_validates_with_experimental_frame():
+	temp_dir = tempfile.mkdtemp(prefix="devsimpy_ai_agent_entry_")
+	try:
+		adapter = FakeGenerationAdapter(class_name="AgentGeneratedModel")
+		components = validator.deterministic_experimental_frame_components()
+		results = [
+			[
+				{
+					"success": False,
+					"status": "failed",
+					"error": "simulation crashed",
+					"log": "traceback",
+				}
+			],
+			[{"success": True, "status": "success"}],
+		]
+		with unittest.mock.patch.object(
+			validator,
+			"generate_experimental_frame_components",
+			return_value=(components, False),
+		) as generate_ef, unittest.mock.patch.object(
+			validator, "run_deep_checks", side_effect=results
+		) as deep_checks:
+			entry = agent_module.generate_atomic_model_entry(
+				model_name="AgentGeneratedModel",
+				description="React to incoming events.",
+				inputs=1,
+				outputs=2,
+				target_dir=temp_dir,
+				adapter=adapter,
+			)
+
+		assert adapter.ready is True
+		assert len(adapter.json_prompts) == 2
+		assert "React to incoming events." in adapter.json_prompts[0]
+		assert "simulation crashed" in adapter.json_prompts[1]
+		assert len(adapter.code_prompts) == 2
+		assert generate_ef.call_count == 2
+		assert deep_checks.call_count == 2
+		first_kwargs = deep_checks.call_args_list[0].kwargs
+		assert first_kwargs["ef_components"] == components
+		assert first_kwargs["used_ai"] is False
+		assert first_kwargs["store_ef"] is False
+
+		archive = os.path.join(temp_dir, "AgentGeneratedModel.amd")
+		assert entry["archive"] == archive
+		assert entry["python_path"] == os.path.join(
+			archive, "AgentGeneratedModel.py"
+		)
+		assert entry["kind"] == "atomic"
+		assert entry["inputs"] == 1
+		assert entry["outputs"] == 2
+		assert entry["generated"] is True
+		assert os.path.isfile(archive)
+
+		metadata = validator.read_experimental_frame_metadata(archive)
+		assert metadata is not None
+		assert metadata["model_class"] == "AgentGeneratedModel"
+		assert metadata["model_label"] == "AgentGeneratedModel"
+		assert metadata["inputs"] == 1
+		assert metadata["outputs"] == 2
+		assert metadata["ef_components"] == components
+		assert metadata["used_ai"] is False
+		assert metadata["created_at"]
+
+		with unittest.mock.patch.object(
+			agent_module, "_create_generation_adapter", return_value=None
+		):
+			try:
+				agent_module.generate_atomic_model_entry(
+					model_name="NoProviderModel", target_dir=temp_dir
+				)
+			except agent_module.DiagramAgentError as error:
+				assert "no AI provider is available" in str(error)
+			else:
+				raise AssertionError("Expected missing AI provider error")
+
+		with unittest.mock.patch.object(
+			validator,
+			"generate_experimental_frame_components",
+			return_value=(components, False),
+		), unittest.mock.patch.object(
+			validator,
+			"run_deep_checks",
+			return_value=[
+				{"success": False, "status": "failed", "error": "always fails"}
+			],
+		):
+			try:
+				agent_module.generate_atomic_model_entry(
+					model_name="AlwaysFailsModel",
+					target_dir=temp_dir,
+					adapter=FakeGenerationAdapter(class_name="AlwaysFailsModel"),
+				)
+			except agent_module.DiagramAgentError as error:
+				assert "always fails" in str(error)
+			else:
+				raise AssertionError("Expected validation failure")
+		assert not os.path.exists(
+			os.path.join(temp_dir, "AlwaysFailsModel.amd")
+		)
+	finally:
+		shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def test_prepare_missing_models_and_panel_missing_model_generation():
+	temp_dir = tempfile.mkdtemp(prefix="devsimpy_ai_agent_prepare_")
+	frame = None
+	previous_ia = getattr(builtins, "SELECTED_IA", "")
+	try:
+		captured = {}
+
+		def fake_generate(**kwargs):
+			captured.update(kwargs)
+			return {
+				"name": kwargs["model_name"],
+				"kind": "atomic",
+				"python_path": "PanelFresh.py",
+				"archive": "",
+				"inputs": kwargs["inputs"],
+				"outputs": kwargs["outputs"],
+			}
+
+		actions = [
+			{"action": "add_model", "model": "ExistingModel"},
+			{
+				"action": "add_model",
+				"model": "PanelFresh",
+				"description": "Generate me.",
+				"inputs": 2,
+				"outputs": 0,
+			},
+		]
+		catalog = [{"name": "ExistingModel", "kind": "atomic"}]
+		with unittest.mock.patch.object(
+			agent_module, "generate_atomic_model_entry", side_effect=fake_generate
+		) as generate:
+			updated, errors = agent_module.prepare_missing_models(
+				FakeAdapter([]), actions, catalog, target_dir=temp_dir
+			)
+		assert generate.call_count == 1
+		assert captured["model_name"] == "PanelFresh"
+		assert captured["description"] == "Generate me."
+		assert captured["inputs"] == 2
+		assert captured["outputs"] == 0
+		assert errors == {}
+		assert [entry["name"] for entry in updated] == [
+			"ExistingModel",
+			"PanelFresh",
+		]
+
+		with unittest.mock.patch.object(
+			agent_module,
+			"generate_atomic_model_entry",
+			side_effect=RuntimeError("validation failed"),
+		):
+			updated, errors = agent_module.prepare_missing_models(
+				FakeAdapter([]), actions, catalog, target_dir=temp_dir
+			)
+		assert updated == catalog
+		assert "PanelFresh" in errors["panelfresh"]
+		assert "could not be generated: validation failed" in errors["panelfresh"]
+
+		class_name = "PanelGenerated"
+		archive = os.path.join(temp_dir, f"{class_name}.amd")
+		CoupledStructure._write_generated_archive(
+			archive,
+			f"{class_name}.py",
+			MODEL_TEMPLATE.format(name=class_name),
+		)
+		entry = {
+			"name": "PanelGenerated",
+			"model": class_name,
+			"kind": "atomic",
+			"python_path": os.path.join(archive, f"{class_name}.py"),
+			"archive": archive,
+			"inputs": 1,
+			"outputs": 1,
+		}
+		frame = make_diagram_frame()
+		canvas = frame.canvas
+		notebook = types.SimpleNamespace(
+			GetSelection=lambda: 0,
+			GetPage=lambda selection: canvas,
+		)
+		main_window = types.SimpleNamespace(
+			GetDiagramNotebook=lambda: notebook,
+		)
+		panel = make_panel(main_window, frame)
+		builtins.SELECTED_IA = "DummyAI"
+		adapter = FakeAdapter(
+			[
+				json.dumps(
+					{
+						"message": "Generated and added the model.",
+						"actions": [
+							{
+								"action": "add_model",
+								"model": "PanelGenerated",
+								"label": "Gen",
+								"description": "Generate this model.",
+							}
+						],
+					}
+				)
+			]
+		)
+		with unittest.mock.patch.object(
+			agent_module.AdapterFactory,
+			"get_adapter_instance",
+			return_value=adapter,
+		), unittest.mock.patch.object(
+			agent_module.CoupledStructure,
+			"build_model_catalog",
+			return_value=[],
+		), unittest.mock.patch.object(
+			agent_module,
+			"generate_atomic_model_entry",
+			return_value=entry,
+		) as generate_entry:
+			panel.prompt_input.SetValue("Add a generated model")
+			panel._on_send()
+			wait_until_idle(panel)
+
+		assert generate_entry.call_count == 1
+		assert generate_entry.call_args.kwargs["model_name"] == "PanelGenerated"
+		assert (
+			generate_entry.call_args.kwargs["description"]
+			== "Generate this model."
+		)
+		output = panel.output.GetValue()
+		assert "[OK] add_model:" in output
+		assert "Created model 'PanelGenerated' with its Experimental Frame" in output
+		assert "[ERROR]" not in output
+		blocks = [
+			shape
+			for shape in canvas.GetDiagram().GetShapeList()
+			if isinstance(shape, Container.Block)
+		]
+		assert [block.label for block in blocks] == ["Gen"]
+	finally:
+		builtins.SELECTED_IA = previous_ia
 		if frame is not None:
 			frame.Destroy()
 		shutil.rmtree(temp_dir, ignore_errors=True)
@@ -1214,6 +1625,78 @@ def test_read_context_files_and_prompt_include_context():
 		shutil.rmtree(temp_dir, ignore_errors=True)
 
 
+def test_read_context_files_extracts_pdf_and_feeds_staged_ses():
+	try:
+		from reportlab.pdfgen import canvas
+	except ImportError:
+		print("SKIP test_read_context_files_extracts_pdf_and_feeds_staged_ses")
+		return
+
+	temp_dir = tempfile.mkdtemp(prefix="devsimpy_ai_agent_pdf_")
+	try:
+		pdf_path = os.path.join(temp_dir, "requirements.pdf")
+		document = canvas.Canvas(pdf_path)
+		document.setFont("Helvetica", 12)
+		document.drawString(
+			72,
+			720,
+			"Library management system with Reader and Catalogue",
+		)
+		document.showPage()
+		document.save()
+
+		files, errors = agent_module.read_context_files([pdf_path])
+		assert errors == []
+		assert [item["name"] for item in files] == ["requirements.pdf"]
+		assert "Library management system" in files[0]["content"]
+		assert "Reader and Catalogue" in files[0]["content"]
+		assert files[0]["truncated"] is False
+
+		prompt = agent_module.build_agent_system_prompt(
+			diagram={"blocks": [], "connections": []},
+			catalog=[],
+			context_files=files,
+		)
+		assert "Library management system" in prompt
+
+		class RecordingAdapter:
+			def __init__(self):
+				self.calls = []
+
+			def generate_output(
+				self,
+				prompt,
+				system_prompt="",
+				messages_history=None,
+				on_token=None,
+				stop_event=None,
+			):
+				self.calls.append((prompt, system_prompt))
+				return json.dumps(STAGED_TEST_SES)
+
+		adapter = RecordingAdapter()
+		workflow = agent_module.StagedBuildWorkflow(
+			"Read the attached PDF file and build the diagram.",
+			context_file_paths=[pdf_path],
+		)
+		prepared = workflow.prepare_stage("ses", adapter)
+		assert prepared["ses"]["name"] == "WorkSystem"
+		assert prepared["context_files"][0]["name"] == "requirements.pdf"
+		assert "Library management system" in adapter.calls[0][0]
+
+		empty_pdf = os.path.join(temp_dir, "empty.pdf")
+		empty_document = canvas.Canvas(empty_pdf)
+		empty_document.showPage()
+		empty_document.save()
+		empty_files, empty_errors = agent_module.read_context_files([empty_pdf])
+		assert empty_files == []
+		assert any(
+			"No extractable text" in item["error"] for item in empty_errors
+		)
+	finally:
+		shutil.rmtree(temp_dir, ignore_errors=True)
+
+
 def test_panel_context_files_and_work_details():
 	temp_dir = tempfile.mkdtemp(prefix="devsimpy_ai_agent_panel_context_")
 	frame = None
@@ -1563,11 +2046,722 @@ def test_panel_start_stop_recording_refines_transcript_with_ai():
 			frame.Destroy()
 
 
+STAGED_TEST_SES = {
+	"name": "WorkSystem",
+	"description": "A source feeding a sink.",
+	"aspects": [
+		{
+			"name": "structure",
+			"entities": [
+				{"name": "Source", "description": "Generates jobs"},
+				{"name": "Sink", "description": "Consumes jobs"},
+			],
+		}
+	],
+	"multi_aspects": [],
+	"specializations": [],
+}
+
+STAGED_TEST_COUPLED = {
+	"name": "WorkCoupled",
+	"description": "Coupled model",
+	"inputs": 0,
+	"outputs": 0,
+	"submodels": [
+		{
+			"label": "Source",
+			"generate": "behavior",
+			"behavior": "Generates jobs",
+			"inputs": 0,
+			"outputs": 1,
+		},
+		{
+			"label": "Sink",
+			"generate": "behavior",
+			"behavior": "Consumes jobs",
+			"inputs": 1,
+			"outputs": 0,
+		},
+	],
+	"connections": [
+		{
+			"source": "Source",
+			"source_port": 0,
+			"target": "Sink",
+			"target_port": 0,
+		}
+	],
+}
+
+
+class FakeStagedAdapter:
+	"""Adapter stand-in driving the four generation stages."""
+
+	def __init__(self, ses=None, coupled=None):
+		self.ses = ses if ses is not None else STAGED_TEST_SES
+		self.coupled = coupled if coupled is not None else STAGED_TEST_COUPLED
+		self.fail_coupled = False
+		self.calls = []
+
+	def ensure_ready(self):
+		self.calls.append(("ensure_ready",))
+
+	def system_prompt(self):
+		return "BASE_AGENT_PROMPT"
+
+	def generate_output(
+		self,
+		prompt,
+		system_prompt="",
+		messages_history=None,
+		on_token=None,
+		stop_event=None,
+	):
+		self.calls.append(("generate_output", prompt))
+		if isinstance(self.ses, str):
+			return self.ses
+		return json.dumps(self.ses)
+
+	def generate_coupled_model_json(self, prompt, **kwargs):
+		self.calls.append(
+			("generate_coupled_model_json", kwargs.get("generate_atomic_code"))
+		)
+		if self.fail_coupled:
+			raise RuntimeError("coupling provider offline")
+		if isinstance(self.coupled, str):
+			return self.coupled
+		return json.dumps(self.coupled)
+
+	def generate_model_json(self, prompt, on_token=None, stop_event=None):
+		self.calls.append(("generate_model_json", prompt))
+		return {
+			"specifications": {
+				"model_name": "Placeholder",
+				"input_port": 1,
+				"output_port": 1,
+			}
+		}
+
+	def generate_model_code(self, model_json, on_token=None, stop_event=None):
+		name = model_json["specifications"]["model_name"]
+		self.calls.append(("generate_model_code", name))
+		return MODEL_TEMPLATE.format(name=name)
+
+	def count(self, method):
+		return sum(1 for call in self.calls if call[0] == method)
+
+
+def make_staged_test_panel(frame):
+	canvas = frame.canvas
+	notebook = types.SimpleNamespace(
+		GetSelection=lambda: 0,
+		GetPage=lambda selection: canvas,
+	)
+	main_window = types.SimpleNamespace(GetDiagramNotebook=lambda: notebook)
+	return make_panel(main_window, frame)
+
+
+def test_classify_stage_reply_and_verbose_style_ranges():
+	assert agent_module.classify_stage_reply("yes") == "confirm"
+	assert agent_module.classify_stage_reply("Yes, please continue.") == "confirm"
+	assert agent_module.classify_stage_reply("ok") == "confirm"
+	assert agent_module.classify_stage_reply("no") == "cancel"
+	assert agent_module.classify_stage_reply("cancel the build") == "cancel"
+	assert agent_module.classify_stage_reply("retry") == "retry"
+	assert agent_module.classify_stage_reply("please reessayer") == "other"
+	assert agent_module.classify_stage_reply("   ") == "other"
+
+	frame = None
+	previous_ia = getattr(builtins, "SELECTED_IA", "")
+	try:
+		frame = make_diagram_frame()
+		panel = make_staged_test_panel(frame)
+		assert panel.verbose_checkbox.GetValue() is True
+		assert panel.staged_checkbox.GetValue() is False
+		builtins.SELECTED_IA = "DummyAI"
+
+		verbose_response = json.dumps(
+			{"message": "Nothing to change.", "actions": []}
+		)
+		compact_response = json.dumps(
+			{"message": "Still nothing.", "actions": []}
+		)
+		adapter = FakeAdapter([verbose_response, compact_response])
+
+		with unittest.mock.patch.object(
+			agent_module.AdapterFactory,
+			"get_adapter_instance",
+			return_value=adapter,
+		), unittest.mock.patch.object(
+			agent_module.CoupledStructure,
+			"build_model_catalog",
+			return_value=[],
+		):
+			panel.prompt_input.SetValue("Check the diagram")
+			panel._on_send()
+			wait_until_idle(panel)
+
+			output = panel.output.GetValue()
+			assert "Assistant: Nothing to change." in output
+			assert "Model catalog: 0 available model(s), 0 generated model(s)." in output
+			assert "Requested actions (0): none." in output
+			assert "No diagram actions were requested." in output
+			assert "Work details:" in output
+
+			styles = {
+				style for _start, _end, style in panel._style_ranges
+			}
+			assert "user" in styles
+			assert "assistant" in styles
+			assert any(
+				style == "user" and output[start:end].startswith("User:")
+				for start, end, style in panel._style_ranges
+			)
+			assert any(
+				style == "assistant"
+				and output[start:end].startswith("Assistant:")
+				for start, end, style in panel._style_ranges
+			)
+			user_colour = agent_module.OUTPUT_STYLE_COLOURS["user"]
+			assistant_colour = agent_module.OUTPUT_STYLE_COLOURS["assistant"]
+			assert user_colour != assistant_colour
+
+			panel.output.Clear()
+			panel._style_ranges = []
+			panel.verbose_checkbox.SetValue(False)
+			panel.prompt_input.SetValue("Check again")
+			panel._on_send()
+			wait_until_idle(panel)
+
+			compact = panel.output.GetValue()
+			assert "Assistant: Still nothing." in compact
+			assert "Model catalog:" not in compact
+			assert "Requested actions" not in compact
+			assert "No diagram actions were requested." in compact
+			assert "Work details:" in compact
+	finally:
+		builtins.SELECTED_IA = previous_ia
+		if frame is not None:
+			frame.Destroy()
+
+
+def test_staged_build_runs_stages_with_confirmation():
+	temp_dir = tempfile.mkdtemp(prefix="devsimpy_staged_")
+	frame = None
+	previous_ia = getattr(builtins, "SELECTED_IA", "")
+	try:
+		frame = make_diagram_frame()
+		canvas = frame.canvas
+		panel = make_staged_test_panel(frame)
+		panel.verbose_checkbox.SetValue(True)
+		panel.staged_checkbox.SetValue(True)
+		builtins.SELECTED_IA = "DummyAI"
+		adapter = FakeStagedAdapter()
+
+		with unittest.mock.patch.object(
+			agent_module.AdapterFactory,
+			"get_adapter_instance",
+			return_value=adapter,
+		), unittest.mock.patch.object(
+			agent_module.CoupledStructure,
+			"build_model_catalog",
+			return_value=[],
+		), unittest.mock.patch.object(
+			agent_module,
+			"_resolve_model_target_dir",
+			return_value=temp_dir,
+		):
+			### Stage 1: SES only, nothing added to the diagram
+			panel.prompt_input.SetValue("Build a source and sink system")
+			panel._on_send()
+			wait_until_idle(panel)
+
+			workflow = panel._staged_workflow
+			assert workflow is not None
+			assert workflow.completed == ["ses"]
+			assert workflow.awaiting_confirmation is True
+			assert workflow.retry_available is False
+			assert adapter.count("generate_output") == 1
+			assert adapter.count("generate_coupled_model_json") == 0
+			assert adapter.count("generate_model_json") == 0
+			assert not [
+				shape
+				for shape in canvas.GetDiagram().GetShapeList()
+				if isinstance(shape, Container.Block)
+			]
+			output = panel.output.GetValue()
+			assert "Stage 1/4 complete" in output
+			assert "SES JSON:" in output
+			assert "Reply 'yes' to continue to Stage 2/4" in output
+
+			### An unrelated reply neither advances nor calls the adapter
+			panel.prompt_input.SetValue("what colour is this?")
+			panel._on_send()
+			wait_until_idle(panel)
+			assert workflow.completed == ["ses"]
+			assert workflow.awaiting_confirmation is True
+			assert adapter.count("generate_output") == 1
+			assert "A staged build is waiting for your confirmation." in (
+				panel.output.GetValue()
+			)
+
+			### Stage 2: SES pruning and coupled model structure
+			panel.prompt_input.SetValue("yes")
+			panel._on_send()
+			wait_until_idle(panel)
+
+			assert workflow.completed == ["ses", "coupled"]
+			assert workflow.awaiting_confirmation is True
+			assert adapter.calls[-1][0] == "generate_coupled_model_json"
+			assert adapter.calls[-1][1] is False
+			assert adapter.count("generate_model_json") == 0
+			top_level = [
+				shape
+				for shape in canvas.GetDiagram().GetShapeList()
+				if isinstance(shape, Container.Block)
+			]
+			assert [shape.label for shape in top_level] == ["WorkCoupled"]
+			assert workflow.block is top_level[0]
+			assert workflow.structure["submodels"]
+			assert all(
+				not submodel.get("code")
+				for submodel in workflow.structure["submodels"]
+			)
+			assert "Stage 2/4 complete" in panel.output.GetValue()
+
+			### Stage 3: atomic model code generation
+			panel.prompt_input.SetValue("yes")
+			panel._on_send()
+			wait_until_idle(panel)
+
+			assert workflow.completed == ["ses", "coupled", "atomic"]
+			assert workflow.awaiting_confirmation is True
+			assert adapter.count("generate_model_json") == 2
+			generated_names = [
+				call[1]
+				for call in adapter.calls
+				if call[0] == "generate_model_code"
+			]
+			assert generated_names == ["Source", "Sink"]
+			assert all(
+				submodel.get("code")
+				and os.path.isfile(submodel.get("archive") or "")
+				for submodel in workflow.structure["submodels"]
+			)
+			assert "Stage 3/4 complete" in panel.output.GetValue()
+
+			### Stage 4: Experimental Frame wiring and SES persistence
+			panel.prompt_input.SetValue("yes")
+			panel._on_send()
+			wait_until_idle(panel)
+
+			assert workflow.completed == ["ses", "coupled", "atomic", "ef"]
+			assert workflow.finished is True
+			assert workflow.awaiting_confirmation is False
+			assert adapter.count("generate_model_json") == 5
+			block_labels = {
+				shape.label
+				for shape in workflow.block.GetShapeList()
+				if isinstance(shape, Container.Block)
+			}
+			assert {"Source", "Sink", "Generator", "Acceptor", "Transducer"} <= (
+				block_labels
+			)
+			ses_module = agent_module._get_ses_generator()
+			stored = ses_module.read_ses(workflow.block.model_path)
+			assert isinstance(stored, dict)
+			assert stored["experimental_frame"] is True
+			assert isinstance(stored["ses"], dict)
+			final_output = panel.output.GetValue()
+			assert "Stage 4/4 complete" in final_output
+			assert "Staged build complete:" in final_output
+			assert "Validation passed:" in final_output
+			final_styles = {
+				style for _start, _end, style in panel._style_ranges
+			}
+			assert {"stage", "assistant", "success", "detail"} <= final_styles
+	finally:
+		builtins.SELECTED_IA = previous_ia
+		if frame is not None:
+			frame.Destroy()
+		shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def test_staged_build_cancel_and_retry_after_failure():
+	temp_dir = tempfile.mkdtemp(prefix="devsimpy_staged_fail_")
+	frame = None
+	previous_ia = getattr(builtins, "SELECTED_IA", "")
+	try:
+		frame = make_diagram_frame()
+		canvas = frame.canvas
+		panel = make_staged_test_panel(frame)
+		panel.staged_checkbox.SetValue(True)
+		builtins.SELECTED_IA = "DummyAI"
+		adapter = FakeStagedAdapter()
+		adapter.fail_coupled = True
+
+		with unittest.mock.patch.object(
+			agent_module.AdapterFactory,
+			"get_adapter_instance",
+			return_value=adapter,
+		), unittest.mock.patch.object(
+			agent_module.CoupledStructure,
+			"build_model_catalog",
+			return_value=[],
+		), unittest.mock.patch.object(
+			agent_module,
+			"_resolve_model_target_dir",
+			return_value=temp_dir,
+		):
+			panel.prompt_input.SetValue("Build the system")
+			panel._on_send()
+			wait_until_idle(panel)
+			workflow = panel._staged_workflow
+			assert workflow.completed == ["ses"]
+
+			panel.prompt_input.SetValue("yes")
+			panel._on_send()
+			wait_until_idle(panel)
+			assert workflow.completed == ["ses"]
+			assert workflow.retry_available is True
+			assert workflow.awaiting_confirmation is False
+			assert "failed" in panel.output.GetValue()
+			assert "Reply 'retry' to run Stage 2/4 again" in (
+				panel.output.GetValue()
+			)
+			assert not [
+				shape
+				for shape in canvas.GetDiagram().GetShapeList()
+				if isinstance(shape, Container.Block)
+			]
+
+			adapter.fail_coupled = False
+			panel.prompt_input.SetValue("retry")
+			panel._on_send()
+			wait_until_idle(panel)
+			assert workflow.completed == ["ses", "coupled"]
+			assert workflow.retry_available is False
+			assert workflow.awaiting_confirmation is True
+			assert adapter.count("generate_coupled_model_json") == 2
+
+			panel.prompt_input.SetValue("cancel")
+			panel._on_send()
+			wait_until_idle(panel)
+			assert workflow.finished is True
+			assert workflow.completed == ["ses", "coupled"]
+			assert "Staged build cancelled." in panel.output.GetValue()
+			assert panel._active_staged_workflow() is None
+
+			### A completed stage cannot be retried before confirming the next one
+			panel.prompt_input.SetValue("Build another system")
+			panel.staged_checkbox.SetValue(True)
+			panel._on_send()
+			wait_until_idle(panel)
+			new_workflow = panel._staged_workflow
+			assert new_workflow is not workflow
+			assert new_workflow.completed == ["ses"]
+			panel.prompt_input.SetValue("retry")
+			panel._on_send()
+			wait_until_idle(panel)
+			assert "This stage is already complete and validated." in (
+				panel.output.GetValue()
+			)
+			panel.prompt_input.SetValue("cancel")
+			panel._on_send()
+			wait_until_idle(panel)
+			assert new_workflow.finished is True
+	finally:
+		builtins.SELECTED_IA = previous_ia
+		if frame is not None:
+			frame.Destroy()
+		shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def test_staged_build_validation_failures_are_reported():
+	### Invalid SES returned twice by the provider
+	workflow = agent_module.StagedBuildWorkflow("bad SES")
+	adapter = FakeAdapter(["not JSON", "still not JSON"])
+	try:
+		workflow.prepare_stage("ses", adapter)
+	except Exception as error:
+		assert "SES" in str(error) or "JSON" in str(error)
+	else:
+		raise AssertionError("Invalid SES must not pass validation")
+
+	### Duplicate entity names violate the SES uniformity axiom
+	bad_ses = {
+		"name": "Root",
+		"aspects": [
+			{
+				"name": "dec",
+				"entities": [{"name": "Same"}, {"name": "Same"}],
+			}
+		],
+	}
+	workflow = agent_module.StagedBuildWorkflow("bad SES")
+	try:
+		workflow.apply_stage("ses", {"ses": bad_ses}, None)
+	except Exception as error:
+		assert "uniformity" in str(error) or "already appears" in str(error)
+	else:
+		raise AssertionError("Duplicate SES entities must be rejected")
+
+	### Atomic model generation errors block the atomic stage
+	structure = {"name": "Work", "submodels": []}
+	workflow = agent_module.StagedBuildWorkflow("bad atomic")
+	workflow.structure = structure
+	try:
+		workflow.apply_stage(
+			"atomic",
+			{
+				"structure": structure,
+				"errors": [("Source", "invalid Python")],
+			},
+			None,
+		)
+	except agent_module.DiagramAgentError as error:
+		assert "atomic model generation failed" in str(error).lower()
+	else:
+		raise AssertionError("Atomic generation errors must fail the stage")
+
+	### Experimental Frame wiring errors block the EF stage
+	workflow = agent_module.StagedBuildWorkflow("bad EF")
+	workflow.structure = structure
+	try:
+		workflow.apply_stage(
+			"ef",
+			{
+				"ses": {"name": "WorkSystem"},
+				"structure": structure,
+				"errors": [],
+				"wiring_errors": ["Generator is not coupled to Source."],
+			},
+			None,
+		)
+	except agent_module.DiagramAgentError as error:
+		assert "not correctly wired" in str(error).lower()
+	else:
+		raise AssertionError("EF wiring errors must fail the stage")
+
+
+def test_context_overflow_detection_and_message_budget():
+	overflow = (
+		"An error occurred while generating the output: The number of tokens "
+		"to keep from the initial prompt is greater than the context length "
+		"(n_keep: 131130>= n_ctx: 131072). Try to load the model with a larger "
+		"context length, or provide a shorter input."
+	)
+	assert agent_module.is_context_overflow_error(RuntimeError(overflow)) is True
+	assert agent_module.is_context_overflow_error(
+		RuntimeError("This model's maximum context length is 8192 tokens")
+	) is True
+	wrapped = RuntimeError("outer failure")
+	wrapped.__cause__ = ValueError("the context window was exceeded")
+	assert agent_module.is_context_overflow_error(wrapped) is True
+	assert agent_module.is_context_overflow_error(
+		RuntimeError("coupling provider offline")
+	) is False
+
+	messages = [
+		{"role": "system", "content": "S" * 4000},
+		{"role": "user", "content": "old " + "x" * 4000},
+		{"role": "assistant", "content": "a" * 4000},
+		{"role": "user", "content": "latest request"},
+	]
+	bounded = agent_module.budget_messages(messages, max_tokens=1500)
+	assert len(bounded) == 2
+	assert bounded[0]["role"] == "system"
+	assert bounded[-1]["content"] == "latest request"
+
+	tight = agent_module.budget_messages(messages, max_tokens=600)
+	total = sum(len(item["content"]) for item in tight)
+	assert total <= 600 * agent_module.CHARS_PER_TOKEN
+	assert "compressed" in tight[0]["content"]
+
+	small = [{"role": "user", "content": "hello"}]
+	assert agent_module.budget_messages(small, max_tokens=12000) == small
+
+
+def test_budget_adapter_compresses_prompts_and_retries_overflow():
+	class OverflowAdapter:
+		def __init__(self, limit_chars=20000):
+			self.limit_chars = limit_chars
+			self.calls = []
+
+		def generate_output(
+			self,
+			prompt="",
+			system_prompt="",
+			messages_history=None,
+			on_token=None,
+			stop_event=None,
+		):
+			self.calls.append((prompt, system_prompt, list(messages_history or [])))
+			total = len(prompt) + len(system_prompt) + sum(
+				len(item["content"]) for item in (messages_history or [])
+			)
+			if total > self.limit_chars:
+				raise RuntimeError(
+					"The number of tokens to keep from the initial prompt is "
+					"greater than the context length (n_keep: 131130>= n_ctx: 131072)."
+				)
+			return json.dumps({"message": "ok", "actions": []})
+
+	fake = OverflowAdapter(limit_chars=20000)
+	wrapped = agent_module._ContextBudgetAdapter(fake)
+	result = wrapped.generate_output(
+		"request " * 12000,
+		system_prompt="rules " * 10000,
+	)
+	assert json.loads(result)["message"] == "ok"
+	assert len(fake.calls) >= 2
+	assert len(wrapped.overflow_retries) == len(fake.calls) - 1
+	assert len(fake.calls[-1][0]) < len(fake.calls[0][0])
+	assert "compressed" in fake.calls[-1][0]
+	assert "compressed" in fake.calls[-1][1]
+	last_total = len(fake.calls[-1][0]) + len(fake.calls[-1][1])
+	assert last_total <= 20000
+
+	fake_normal = OverflowAdapter(limit_chars=100000)
+	wrapped_normal = agent_module._ContextBudgetAdapter(fake_normal)
+	wrapped_normal.generate_output("small request", system_prompt="small rules")
+	assert len(fake_normal.calls) == 1
+	assert fake_normal.calls[0][:2] == ("small request", "small rules")
+	assert wrapped_normal.overflow_retries == []
+
+
+def test_budget_adapter_compacts_coupled_and_atomic_payloads():
+	class RecordingAdapter:
+		def __init__(self):
+			self.coupled = []
+			self.model_json = []
+			self.model_code = []
+
+		def generate_coupled_model_json(self, prompt, **kwargs):
+			self.coupled.append((prompt, kwargs))
+			return "{}"
+
+		def generate_model_json(self, prompt, on_token=None, stop_event=None):
+			self.model_json.append(prompt)
+			return {"specifications": {"model_name": "M"}}
+
+		def generate_model_code(self, model_json, on_token=None, stop_event=None):
+			self.model_code.append(model_json)
+			return "code"
+
+	adapter = RecordingAdapter()
+	wrapped = agent_module._ContextBudgetAdapter(adapter)
+	catalog = [
+		{
+			"name": f"Model{index}",
+			"kind": "atomic",
+			"inputs": 1,
+			"outputs": 1,
+		}
+		for index in range(200)
+	]
+	previous = {
+		"name": "Coupled",
+		"submodels": [
+			{
+				"label": "Source",
+				"code": "x" * 50000,
+				"behavior": "b" * 10000,
+			}
+		],
+		"connections": [],
+	}
+	history = [{"role": "user", "content": "h" * 50000}]
+	wrapped.generate_coupled_model_json(
+		"p" * 200000,
+		catalog=catalog,
+		previous_structure=previous,
+		history=history,
+		generate_atomic_code=False,
+	)
+	comp_prompt, kwargs = adapter.coupled[0]
+	assert len(comp_prompt) < 200000
+	assert "compressed" in comp_prompt
+	assert len(kwargs["catalog"]) < 200
+	code = kwargs["previous_structure"]["submodels"][0]["code"]
+	assert len(code) <= 1100
+	assert len(kwargs["history"][0]["content"]) < 50000
+
+	wrapped.generate_model_json("z" * 100000)
+	assert len(adapter.model_json[0]) < 100000
+	assert "compressed" in adapter.model_json[0]
+
+	wrapped.generate_model_code(
+		{
+			"specifications": {
+				"model_name": "M",
+				"behavior": "b" * 100000,
+				"starting_source_code": "c" * 100000,
+			}
+		}
+	)
+	comp_model = adapter.model_code[0]
+	assert comp_model["specifications"]["model_name"] == "M"
+	assert len(comp_model["specifications"]["behavior"]) < 100000
+	assert "compressed" in comp_model["specifications"]["behavior"]
+
+
+def test_staged_stage1_recovers_from_context_overflow():
+	class StageOneOverflowAdapter:
+		def __init__(self, limit_chars=12000):
+			self.limit_chars = limit_chars
+			self.calls = []
+
+		def generate_output(
+			self,
+			prompt,
+			system_prompt="",
+			messages_history=None,
+			on_token=None,
+			stop_event=None,
+		):
+			self.calls.append((prompt, system_prompt))
+			if len(prompt) + len(system_prompt) > self.limit_chars:
+				raise RuntimeError(
+					"The number of tokens to keep from the initial prompt is "
+					"greater than the context length (n_keep: 131130>= n_ctx: 131072)."
+				)
+			return json.dumps(STAGED_TEST_SES)
+
+	adapter = StageOneOverflowAdapter()
+	workflow = agent_module.StagedBuildWorkflow(
+		"Build a source and sink system. " + "details " * 2000
+	)
+	prepared = workflow.prepare_stage("ses", adapter)
+	assert prepared["ses"]["name"] == "WorkSystem"
+	assert len(adapter.calls) >= 2
+	last_prompt, last_system = adapter.calls[-1]
+	assert len(last_prompt) + len(last_system) <= adapter.limit_chars
+	assert "compressed" in last_prompt or "compressed" in last_system
+
+	ses_module = agent_module._get_ses_generator()
+	huge_answer = (
+		'{"name": "Root", "description": "' + "x" * 50000 + '"}'
+	)
+	repair_prompt = ses_module.ses_repair_prompt(
+		"Build the system", huge_answer, "invalid SES"
+	)
+	assert "truncated" in repair_prompt
+	assert len(repair_prompt) < 16000
+	json_repair = ses_module.ses_json_repair_prompt(huge_answer, "bad JSON")
+	assert "truncated" in json_repair
+	assert len(json_repair) < 15000
+
+
 if __name__ == "__main__":
 	test_parse_agent_response_normalizes_actions()
 	test_parse_agent_response_rejects_invalid_payloads()
 	test_describe_diagram_and_system_prompt()
+	test_atomic_model_generation_prompt_and_identifiers()
 	test_diagram_agent_adds_connects_moves_and_removes_models()
+	test_diagram_agent_generates_missing_model_via_factory()
+	test_generate_atomic_model_entry_validates_with_experimental_frame()
+	test_prepare_missing_models_and_panel_missing_model_generation()
 	test_diagram_agent_sets_ports_and_checks_connections()
 	test_diagram_agent_simulates_and_saves_as_through_harness()
 	test_main_window_save_diagram_as_with_path()
@@ -1578,10 +2772,19 @@ if __name__ == "__main__":
 	test_show_menu_and_main_window_toggle_ai_agent_panel()
 	test_main_window_persists_and_restores_open_views()
 	test_read_context_files_and_prompt_include_context()
+	test_read_context_files_extracts_pdf_and_feeds_staged_ses()
 	test_panel_context_files_and_work_details()
 	test_voice_helpers_language_code()
 	test_capture_microphone_records_until_stop_and_transcribes()
 	test_transcript_refinement_prompt_and_cleanup()
 	test_panel_start_stop_recording_refines_transcript_with_ai()
+	test_classify_stage_reply_and_verbose_style_ranges()
+	test_staged_build_runs_stages_with_confirmation()
+	test_staged_build_cancel_and_retry_after_failure()
+	test_staged_build_validation_failures_are_reported()
+	test_context_overflow_detection_and_message_budget()
+	test_budget_adapter_compresses_prompts_and_retries_overflow()
+	test_budget_adapter_compacts_coupled_and_atomic_payloads()
+	test_staged_stage1_recovers_from_context_overflow()
 
 	print("\nAll AI diagram agent tests passed!")

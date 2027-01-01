@@ -862,6 +862,63 @@ class DevsAIAdapter(ABC):
 		"""
 		pass  # noqa: PIE790
 
+	### Maximum characters kept in the function-by-function code chat history
+	MAX_CODE_HISTORY_CHARS = 36000
+
+	def _trim_code_history(self, messages_history, max_chars=None):
+		"""Keep the system prompt and the most recent code-generation turns.
+
+		The function-by-function conversation grows with every generated method
+		and retry. Bounding it keeps the atomic model stage inside a small local
+		context window.
+		"""
+		if not messages_history:
+			return messages_history
+
+		limit = int(max_chars or self.MAX_CODE_HISTORY_CHARS)
+		total = sum(
+			len(str(message.get("content") or ""))
+			for message in messages_history
+			if isinstance(message, dict)
+		)
+		if total <= limit:
+			return messages_history
+
+		system = []
+		rest = []
+		for message in messages_history:
+			if not isinstance(message, dict):
+				continue
+			if message.get("role") == "system" and not system:
+				system.append(message)
+			else:
+				rest.append(message)
+
+		used = sum(len(str(message.get("content") or "")) for message in system)
+		kept = []
+		for message in reversed(rest):
+			content = str(message.get("content") or "")
+			remaining = limit - used
+			if remaining <= 0:
+				break
+			if len(content) > remaining:
+				if kept:
+					break
+				truncated = dict(message)
+				marker = "\n...[truncated]"
+				if remaining > len(marker):
+					truncated["content"] = content[: remaining - len(marker)] + marker
+				else:
+					truncated["content"] = content[:remaining]
+				kept.append(truncated)
+				used += len(truncated["content"])
+				break
+			kept.append(message)
+			used += len(content)
+
+		kept.reverse()
+		return system + kept
+
 	def generate_model_code(self, model_json=None, on_token=None, stop_event=None):
 		"""Generates code for an atomic model function by function, using a JSON representation of the atomic model. Use the chat history to simulate a conversation between the llm and the user.
 
@@ -960,6 +1017,7 @@ class DevsAIAdapter(ABC):
 			"""
 
 			messages_history.append({"role": "user", "content": user_prompt})
+			messages_history[:] = self._trim_code_history(messages_history)
 			response = self.generate_output(
 				"", "", messages_history, on_token=on_token, stop_event=stop_event
 			)
@@ -1009,6 +1067,7 @@ class DevsAIAdapter(ABC):
 			"""
 
 			messages_history.append({"role": "user", "content": repair_prompt})
+			messages_history[:] = self._trim_code_history(messages_history)
 
 			try:
 				response = self.generate_output(

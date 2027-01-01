@@ -195,6 +195,25 @@ def AppendMenu(menu, ID, label, submenu):
 	return menu.AppendSubMenu(submenu, label)
 
 
+_EXPORT_PLUGIN_MENU_ITEM_IDS = set()
+
+
+def refresh_export_plugin_menu(parent, menu):
+	"""Refresh plug-in-provided entries in the Export submenu."""
+	for item in list(menu.GetMenuItems()):
+		if item.GetId() in _EXPORT_PLUGIN_MENU_ITEM_IDS:
+			_EXPORT_PLUGIN_MENU_ITEM_IDS.discard(item.GetId())
+			menu.Delete(item)
+
+	existing = {item.GetId() for item in menu.GetMenuItems()}
+
+	PluginManager.trigger_event("ADD_EXPORT_PWA_MENU", parent=parent, menu=menu)
+
+	for item in menu.GetMenuItems():
+		if item.GetId() not in existing:
+			_EXPORT_PLUGIN_MENU_ITEM_IDS.add(item.GetId())
+
+
 # def AppendItem(menu, item):
 # 	return menu.Append(item)
 
@@ -410,6 +429,9 @@ class ExportMenu(Menu):
 
 		parent.Bind(wx.EVT_MENU, parent.OnExportRest, id=ID_EXPORTREST)
 		parent.Bind(wx.EVT_MENU, parent.OnExportStandalone, id=ID_EXPORTSTANDALONE)
+
+		### plug-in menu entries (PWA web app exporter)
+		refresh_export_plugin_menu(parent, self.menu)
 
 
 class RecentFileMenu(Menu):
@@ -808,6 +830,19 @@ class MainMenuBar(wx.MenuBar):
 			return False
 
 		populate_profile_menu(profile_menu, self.GetParent())
+		return True
+
+	def RefreshPluginMenus(self):
+		"""Refresh plug-in-provided entries in the Export submenu."""
+		export_item = self.FindItemById(ID_EXPORT)
+		if export_item is None:
+			return False
+
+		export_menu = export_item.GetSubMenu()
+		if export_menu is None:
+			return False
+
+		refresh_export_plugin_menu(self.GetParent(), export_menu)
 		return True
 
 	### useless until Phoenix transition

@@ -204,6 +204,41 @@ def test_library_tree_hover_and_left_click_show_experimental_frame():
 		layout = preview.preview_panel.GetLayout()
 		assert layout is not None and len(layout["boxes"]) == 4, layout
 
+		### Dragging a model box moves it together with its connections.
+		panel = preview.preview_panel
+		target = next(
+			item for item in layout["boxes"] if item["label"] == "Generator"
+		)
+		old_x, old_y = target["x"], target["y"]
+		start = wx.Point(int(old_x + 10), int(old_y + 10))
+
+		class DragEvent:
+			def __init__(self, point):
+				self.point = point
+
+			def GetPosition(self):
+				return self.point
+
+			def GetX(self):
+				return self.point.x
+
+			def GetY(self):
+				return self.point.y
+
+			def LeftIsDown(self):
+				return True
+
+			def Skip(self):
+				pass
+
+		panel.OnLeftDown(DragEvent(start))
+		panel.OnMotion(DragEvent(wx.Point(start.x + 30, start.y + 20)))
+		panel.OnLeftUp(DragEvent(wx.Point(start.x + 30, start.y + 20)))
+		wx.GetApp().Yield(True)
+		assert target["x"] == old_x + 30, (target["x"], old_x)
+		assert target["y"] == old_y + 20, (target["y"], old_y)
+		assert target["outputs"][0]["x"] == target["x"] + target["width"]
+
 		### A second click reuses the existing preview window.
 		again = tree.HandleExperimentalFrameClick(item, archive)
 		assert again is preview

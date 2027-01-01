@@ -199,6 +199,59 @@ def test_layout_generate_modes():
 	print("OK test_layout_generate_modes")
 
 
+def test_find_box_and_box_at_position():
+	layout = preview.compute_preview_layout(structure())
+	src = box(layout, "Src")
+
+	assert preview.find_preview_box(layout, "src") is src
+	assert preview.find_preview_box(layout, "Missing") is None
+	assert preview.box_at_position(layout, src["x"] + 5, src["y"] + 5) is src
+	assert (
+		preview.box_at_position(
+			layout,
+			src["x"] + src["width"] + 5,
+			src["y"] + 5,
+		)
+		is None
+	)
+	print("OK test_find_box_and_box_at_position")
+
+
+def test_move_box_updates_ports_and_connections():
+	layout = preview.compute_preview_layout(structure())
+	src = box(layout, "Src")
+	snk = box(layout, "Snk")
+
+	old_src_x = src["x"]
+	old_snk_x = snk["x"]
+	new_x = src["x"] + 40
+	new_y = src["y"] + 25
+
+	moved = preview.move_preview_box(layout, "Src", new_x, new_y)
+
+	assert moved is src
+	assert src["x"] == new_x
+	assert src["y"] == new_y
+	assert src["outputs"][0]["x"] == new_x + src["width"]
+	assert src["y"] < src["outputs"][0]["y"] < src["y"] + src["height"]
+	assert preview.find_preview_box(layout, "Snk")["x"] == old_snk_x
+
+	### Src output -> Snk input connection follows the moved box.
+	coupling = layout["connections"][1]
+	assert coupling["x1"] == src["outputs"][0]["x"]
+	assert coupling["y1"] == src["outputs"][0]["y"]
+	assert coupling["x2"] == snk["inputs"][0]["x"]
+
+	### The box dict can also be moved directly.
+	preview.move_preview_box(layout, snk, old_snk_x + 15, snk["y"] + 10)
+	assert snk["x"] == old_snk_x + 15
+	assert layout["connections"][0]["x2"] == snk["inputs"][0]["x"]
+	assert layout["connections"][2]["x1"] == snk["outputs"][0]["x"]
+	assert src["x"] == new_x
+	assert old_src_x != src["x"]
+	print("OK test_move_box_updates_ports_and_connections")
+
+
 if __name__ == "__main__":
 	print("Running Coupled Structure Preview tests...\n")
 
@@ -209,5 +262,7 @@ if __name__ == "__main__":
 	test_layout_default_grid()
 	test_layout_skips_unresolved_connections()
 	test_layout_generate_modes()
+	test_find_box_and_box_at_position()
+	test_move_box_updates_ports_and_connections()
 
 	print("\nAll tests passed!")

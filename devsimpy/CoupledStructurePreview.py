@@ -101,6 +101,117 @@ def _port_at(ports, index):
 	return ports[index]
 
 
+def _resolve_connection_endpoints(connection, boxes_by_label, inputs, outputs):
+	"""Return the source and target points of a connection."""
+	source_reference = str(connection.get("source", "")).strip()
+	target_reference = str(connection.get("target", "")).strip()
+
+	source_index = _as_count(connection.get("source_port"))
+	target_index = _as_count(connection.get("target_port"))
+
+	if source_reference.lower() in INPUT_REFERENCES:
+		source = _port_at(inputs, source_index)
+	else:
+		source_box = boxes_by_label.get(source_reference.lower())
+		source = _port_at(source_box["outputs"], source_index) if source_box else None
+
+	if target_reference.lower() in OUTPUT_REFERENCES:
+		target = _port_at(outputs, target_index)
+	else:
+		target_box = boxes_by_label.get(target_reference.lower())
+		target = _port_at(target_box["inputs"], target_index) if target_box else None
+
+	return source, target
+
+
+def _refresh_box_geometry(box):
+	"""Recompute the port positions of ``box`` from its current bounds."""
+	box["inputs"] = _side_ports(
+		box["x"],
+		box["y"],
+		box["height"],
+		len(box.get("inputs") or []),
+	)
+	box["outputs"] = _side_ports(
+		box["x"] + box["width"],
+		box["y"],
+		box["height"],
+		len(box.get("outputs") or []),
+	)
+
+
+def _update_layout_connections(layout):
+	"""Refresh connection endpoints after a box has been moved."""
+	boxes_by_label = {
+		str(box.get("label") or "").strip().lower(): box
+		for box in layout.get("boxes") or []
+	}
+	inputs = layout.get("inputs") or []
+	outputs = layout.get("outputs") or []
+
+	for connection in layout.get("connections") or []:
+		source, target = _resolve_connection_endpoints(
+			connection,
+			boxes_by_label,
+			inputs,
+			outputs,
+		)
+
+		if source is not None:
+			connection["x1"] = source["x"]
+			connection["y1"] = source["y"]
+
+		if target is not None:
+			connection["x2"] = target["x"]
+			connection["y2"] = target["y"]
+
+
+def find_preview_box(layout, label):
+	"""Return the box of ``layout`` whose label matches ``label``."""
+	target = str(label or "").strip().lower()
+
+	for box in (layout or {}).get("boxes") or []:
+		if str(box.get("label") or "").strip().lower() == target:
+			return box
+
+	return None
+
+
+def box_at_position(layout, x, y):
+	"""Return the topmost box containing the point ``(x, y)``."""
+	for box in reversed((layout or {}).get("boxes") or []):
+		if (
+			box["x"] <= x <= box["x"] + box["width"]
+			and box["y"] <= y <= box["y"] + box["height"]
+		):
+			return box
+
+	return None
+
+
+def move_preview_box(layout, box, x, y):
+	"""Move ``box`` (a box dict or label) to ``(x, y)`` in ``layout``."""
+	if layout is None:
+		return None
+
+	boxes = layout.get("boxes") or []
+
+	if isinstance(box, dict):
+		target_box = box if any(candidate is box for candidate in boxes) else None
+	else:
+		target_box = find_preview_box(layout, box)
+
+	if target_box is None:
+		return None
+
+	target_box["x"] = float(x)
+	target_box["y"] = float(y)
+	_refresh_box_geometry(target_box)
+	_update_layout_connections(layout)
+
+	return target_box
+
+
 def compute_preview_layout(
 	structure,
 	box_width=BOX_WIDTH,
@@ -200,17 +311,12 @@ def compute_preview_layout(
 		source_index = _as_count(connection.get("source_port"))
 		target_index = _as_count(connection.get("target_port"))
 
-		if source_reference.lower() in INPUT_REFERENCES:
-			source = _port_at(inputs, source_index)
-		else:
-			source_box = by_label.get(source_reference.lower())
-			source = _port_at(source_box["outputs"], source_index) if source_box else None
-
-		if target_reference.lower() in OUTPUT_REFERENCES:
-			target = _port_at(outputs, target_index)
-		else:
-			target_box = by_label.get(target_reference.lower())
-			target = _port_at(target_box["inputs"], target_index) if target_box else None
+		source, target = _resolve_connection_endpoints(
+			connection,
+			by_label,
+			inputs,
+			outputs,
+		)
 
 		### the preview is lenient: unresolved couplings are simply skipped
 		if source is None or target is None:
@@ -220,6 +326,8 @@ def compute_preview_layout(
 			{
 				"source": source_reference,
 				"target": target_reference,
+				"source_port": source_index,
+				"target_port": target_index,
 				"x1": source["x"],
 				"y1": source["y"],
 				"x2": target["x"],
@@ -259,13 +367,26 @@ class StructurePreviewPanel(wx.ScrolledWindow):
 		self.SetBackgroundStyle(wx.BG_STYLE_PAINT)
 		self.SetBackgroundColour(wx.WHITE)
 		self.SetScrollRate(10, 10)
+		self.SetToolTip(
+			_("Drag a model to move it; drag the background to pan the diagram.")
+		)
 		self._layout = None
 		self._message = _("No structure to display yet.")
+		self._drag_box = None
+		self._drag_offset = (0.0, 0.0)
+		self._panning = False
+		self._pan_origin = (0, 0)
+		self._pan_scroll = (0, 0)
 		self.Bind(wx.EVT_PAINT, self.OnPaint)
 		self.Bind(wx.EVT_SIZE, self.OnSize)
+		self.Bind(wx.EVT_LEFT_DOWN, self.OnLeftDown)
+		self.Bind(wx.EVT_LEFT_UP, self.OnLeftUp)
+		self.Bind(wx.EVT_MOTION, self.OnMotion)
+		self.Bind(wx.EVT_MOUSE_CAPTURE_LOST, self.OnMouseCaptureLost)
 
 	def SetStructure(self, structure):
 		"""Display ``structure`` (see :func:`compute_preview_layout`)."""
+		self._stop_interaction()
 		self._layout = compute_preview_layout(structure)
 		self._message = ""
 		self.SetVirtualSize((self._layout["width"], self._layout["height"]))
@@ -273,6 +394,7 @@ class StructurePreviewPanel(wx.ScrolledWindow):
 
 	def SetMessage(self, message):
 		"""Display a message instead of a diagram (empty or invalid JSON)."""
+		self._stop_interaction()
 		self._layout = None
 		self._message = message or ""
 		self.SetVirtualSize((0, 0))
@@ -290,6 +412,111 @@ class StructurePreviewPanel(wx.ScrolledWindow):
 		if event is not None:
 			event.Skip()
 		self.Refresh()
+
+	### ------------------------------------------------------------------
+	### Interaction (moving models and panning the diagram)
+	### ------------------------------------------------------------------
+	def _event_canvas_position(self, event):
+		"""Return the diagram position of a mouse event."""
+		position = event.GetPosition()
+		return self.CalcUnscrolledPosition(position.x, position.y)
+
+	def _expand_virtual_size(self):
+		"""Grow the scrollable area so a moved box remains reachable."""
+		if self._layout is None:
+			return
+
+		width = self._layout["width"]
+		height = self._layout["height"]
+
+		for box in self._layout.get("boxes") or []:
+			width = max(width, int(box["x"] + box["width"] + MARGIN + EXTERNAL_PORT_OFFSET))
+			height = max(height, int(box["y"] + box["height"] + MARGIN))
+
+		if width != self._layout["width"] or height != self._layout["height"]:
+			self._layout["width"] = width
+			self._layout["height"] = height
+			self.SetVirtualSize((width, height))
+
+	def _stop_interaction(self):
+		"""End any box drag or background pan in progress."""
+		was_active = self._drag_box is not None or self._panning
+		self._drag_box = None
+		self._panning = False
+
+		if was_active:
+			self.SetCursor(wx.Cursor(wx.CURSOR_ARROW))
+
+		if self and self.HasCapture():
+			self.ReleaseMouse()
+
+	def OnLeftDown(self, event):
+		if self._layout is None:
+			event.Skip()
+			return
+
+		x, y = self._event_canvas_position(event)
+		box = box_at_position(self._layout, x, y)
+
+		if box is not None:
+			self._drag_box = box
+			self._drag_offset = (x - box["x"], y - box["y"])
+			self.SetCursor(wx.Cursor(wx.CURSOR_SIZING))
+		else:
+			self._panning = True
+			self._pan_origin = (event.GetX(), event.GetY())
+			self._pan_scroll = self.GetViewStart()
+			self.SetCursor(wx.Cursor(wx.CURSOR_HAND))
+
+		if not self.HasCapture():
+			self.CaptureMouse()
+
+		event.Skip()
+
+	def OnMotion(self, event):
+		if self._drag_box is not None and event.LeftIsDown():
+			x, y = self._event_canvas_position(event)
+			new_x = max(0.0, x - self._drag_offset[0])
+			new_y = max(0.0, y - self._drag_offset[1])
+			move_preview_box(self._layout, self._drag_box, new_x, new_y)
+			self._expand_virtual_size()
+			self.Refresh()
+			event.Skip()
+			return
+
+		if self._panning and event.LeftIsDown():
+			scroll_rate_x, scroll_rate_y = self.GetScrollPixelsPerUnit()
+			delta_x = event.GetX() - self._pan_origin[0]
+			delta_y = event.GetY() - self._pan_origin[1]
+			scroll_x = self._pan_scroll[0]
+			scroll_y = self._pan_scroll[1]
+
+			if scroll_rate_x:
+				scroll_x = max(0, int(self._pan_scroll[0] - delta_x / scroll_rate_x))
+
+			if scroll_rate_y:
+				scroll_y = max(0, int(self._pan_scroll[1] - delta_y / scroll_rate_y))
+
+			self.Scroll(scroll_x, scroll_y)
+			event.Skip()
+			return
+
+		event.Skip()
+
+	def OnLeftUp(self, event):
+		if self._drag_box is not None or self._panning:
+			self._stop_interaction()
+
+		event.Skip()
+
+	def OnMouseCaptureLost(self, event):
+		if self._drag_box is not None or self._panning:
+			self._drag_box = None
+			self._panning = False
+			self.SetCursor(wx.Cursor(wx.CURSOR_ARROW))
+
+		if event is not None:
+			event.Skip()
 
 	def OnPaint(self, event):
 		dc = wx.AutoBufferedPaintDC(self)

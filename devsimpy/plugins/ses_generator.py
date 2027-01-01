@@ -262,6 +262,9 @@ MAX_ATTACHMENT_CHARS = 12000
 ### Total number of attachment characters sent to the AI
 MAX_ATTACHMENTS_CHARS = 24000
 
+### Number of characters of a previous answer sent back for repair
+MAX_REPAIR_ANSWER_CHARS = 12000
+
 ### Number of attached file names shown in the label (the others are in the tooltip)
 ATTACHMENT_LABEL_NAMES = 3
 
@@ -3708,6 +3711,27 @@ def ses_user_prompt(prompt, ontology_text, model_name=None, attachments_text="")
 	return "\n".join(lines)
 
 
+def _bounded_repair_answer(answer, max_chars=MAX_REPAIR_ANSWER_CHARS):
+	"""Return the previous answer bounded for the repair prompt.
+
+	A malformed answer can be much larger than the request itself (a small
+	model may repeat or loop). Sending it back verbatim would overflow the
+	context window, so both the beginning and the end of the answer are kept.
+	"""
+	text = str(answer or "").strip()
+	limit = max(64, int(max_chars))
+	if len(text) <= limit:
+		return text
+	omitted = len(text) - limit
+	marker = f"\n...[truncated {omitted} chars]...\n"
+	if len(marker) >= limit - 8:
+		return text[:limit]
+	available = limit - len(marker)
+	head = max(1, int(available * 0.6))
+	tail = available - head
+	return text[:head] + marker + text[-tail:]
+
+
 def ses_repair_prompt(prompt, answer, error, model_name=None):
 	"""Return the prompt asking the AI to correct an invalid SES.
 
@@ -3722,7 +3746,7 @@ def ses_repair_prompt(prompt, answer, error, model_name=None):
 		"",
 		"Your previous answer:",
 		"<<<SES",
-		str(answer or "").strip(),
+		_bounded_repair_answer(answer),
 		"SES>>>",
 		"",
 	]
@@ -3791,7 +3815,7 @@ def ses_json_repair_prompt(answer, error, truncated=False):
 		(
 			"Your previous answer:",
 			"<<<SES",
-			str(answer or "").strip(),
+			_bounded_repair_answer(answer),
 			"SES>>>",
 			"",
 			(

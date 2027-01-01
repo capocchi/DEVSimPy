@@ -3031,6 +3031,13 @@ class MainApplication(wx.Frame):
 		except Exception as error:
 			sys.stderr.write(f"Could not refresh profile menu: {error}\n")
 
+	def RefreshPluginMenus(self):
+		"""Refresh plug-in-provided menu entries."""
+		try:
+			self.menuBar.RefreshPluginMenus()
+		except Exception as error:
+			sys.stderr.write(f"Could not refresh plugin menus: {error}\n")
+
 	def OnProfileSaved(self, path=None):
 		"""Refresh the Profile menu after a simulation writes a profile."""
 		self.RefreshProfileMenu()
